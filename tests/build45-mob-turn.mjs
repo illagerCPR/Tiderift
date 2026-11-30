@@ -99,7 +99,9 @@ const near = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps;
      src('../src/entity/WitherAI.js').includes('mob.yaw = ') &&
      src('../src/entity/StormColossusAI.js').includes('mob.yaw = '),
     '绊线：Boss AI 仍只写 mob.yaw（期望朝向语义不变）');
-  ok(mob.includes('this.yaw = Math.atan2(nx, nz)'), '绊线：chase 仍写期望朝向（AI 逻辑未改）');
+  // B57：chase 的水平方向改由局部寻路 _steerDirection 接管（1 格台阶/2 格挡墙绕行），
+  // yaw 仍由 AI 写「期望朝向」，只是参数从目标方向 nx/nz 变成实际移动方向 dir（绕行时朝绕行方向）。
+  ok(mob.includes('this.yaw = Math.atan2(dir.x, dir.z)'), '绊线：chase 仍写期望朝向（B57 起为实际移动方向 dir）');
 }
 
 finish('build45-mob-turn');

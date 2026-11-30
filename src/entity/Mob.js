@@ -7,6 +7,10 @@ import { updateDragonAI } from './DragonAI.js';
 import { updateWitherAI } from './WitherAI.js';
 import { updateColossusAI } from './StormColossusAI.js';
 import { audio } from '../audio/AudioEngine.js';
+import {
+  probeAhead, chooseDetour,
+  MOB_JUMP_VELOCITY, NEAR_PROBE, FAR_PROBE, STUCK_CHECK, STUCK_DISTANCE,
+} from './mobNavigation.js';
 
 // B45：转身角速度（rad/s）。AI 只写 this.yaw 作「期望朝向」，渲染朝向 displayYaw 以该速度追上去，
 // 玩家靠近/绕圈/换目标时整只怪缓缓转身而不是单帧瞬转。体型越大越慢；被动生物（村民/动物）更慢。
@@ -67,6 +71,13 @@ export class Mob extends Entity {
     // B45 朝向平滑：yaw = AI 期望朝向（既有逻辑不动），displayYaw = 实际渲染朝向（MobManager 每帧追）
     this.displayYaw = 0;
     this.turnRate = MOB_TURN_RATE[typeName] || (type.passive ? PASSIVE_TURN_RATE : HOSTILE_TURN_RATE);
+    // B57 局部寻路状态（chase 使用）：绕行侧（0=直行 / ±1）、绕行承诺计时、卡住检测
+    this._navSide = 0;
+    this._navDirX = 0;
+    this._navDirZ = 0;
+    this._navCheckTimer = 0;
+    this._navStuck = 0;
+    this._navAnchor = new THREE.Vector3();
   }
 
   // AI 更新（mobManager 由 MobManager.update 注入，供村民逃敌/敌对索敌村民查询）
@@ -344,7 +355,8 @@ export class Mob extends Entity {
       this.velocity.x = fx * sp + this.knockback.x;
       this.velocity.z = fz * sp + this.knockback.z;
       this.yaw = Math.atan2(fx, fz);   // 同 chase：+Z 朝移动方向（脸朝逃跑方向）
-      if (this.isBlocked(fx, fz) && this.onGround) this.velocity.y = 8;
+      // B57：与追击同一跳速——旧值 8 的实际上升约 0.94 格，村民被 1 格台阶卡住时也跳不上去
+      if (this.isBlocked(fx, fz) && this.onGround) this.velocity.y = MOB_JUMP_VELOCITY;
       this.knockback.multiplyScalar(0.85);
       return;
     }
@@ -395,22 +407,19 @@ export class Mob extends Entity {
     if (dist > 0.001) {
       nx = dx / dist;
       nz = dz / dist;
-      this.velocity.x = nx * this.speed + this.knockback.x;
-      this.velocity.z = nz * this.speed + this.knockback.z;
+      // B57：局部寻路接管朝向——前方 open 直行、step 起跳、wall 贴墙绕行
+      const dir = this._steerDirection(dt, nx, nz);
+      this.velocity.x = dir.x * this.speed + this.knockback.x;
+      this.velocity.z = dir.z * this.speed + this.knockback.z;
       // mesh 局部 +Z 是脸/头朝向：rotation.y=yaw 把 +Z 旋到 (sin yaw, cos yaw)，
-      // yaw=atan2(nx,nz) 使 +Z 指向移动方向（脸朝目标、蜘蛛头在前）。
+      // yaw=atan2(dir.x,dir.z) 使 +Z 指向实际移动方向（脸朝目标/绕行方向、蜘蛛头在前）。
       // 旧公式 atan2(-nx,-nz) 会让脸背对移动方向（蜘蛛头拖在身后），勿回退。
-      this.yaw = Math.atan2(nx, nz);
+      this.yaw = Math.atan2(dir.x, dir.z);
     }
 
     // 蜘蛛可以攀爬
     if (this.climbing && this.isAgainstWall()) {
       this.velocity.y = 3;
-    }
-
-    // 跳跃跨越障碍（悬浮生物不跳——竖直由悬停控制）
-    if (!this.flying && (nx !== 0 || nz !== 0) && this.isBlocked(nx, nz) && this.onGround) {
-      this.velocity.y = 8;
     }
 
     // 攻击：目标是怪物（村民）走怪物伤害路径，目标是玩家走 player.hurt
@@ -424,6 +433,80 @@ export class Mob extends Entity {
     }
 
     this.knockback.multiplyScalar(0.85);
+  }
+
+  // B57：追击时的水平转向（局部寻路）。
+  // 三类前方（mobNavigation.classifyColumn 口径）：
+  //   open —— 直行；
+  //   step —— 前方是 ≤1 格的台阶，起跳（跳速由 8 提到 MOB_JUMP_VELOCITY=9：
+  //           旧值在 60fps 下实际只升约 0.94 格，够不到一格台阶，这是"被 1 格高方块卡住"的根因）；
+  //   wall —— 2 格及以上挡墙：选一条轴向切向贴墙绕行（±x / ±z，见 mobNavigation.chooseDetour）。
+  // 绕行结束的判据是"近距与远距（1.15 格）的直行方向都通了"：只擦过墙角就回正会被立刻再挡一次。
+  // 绕行方向本身被堵（L 形墙角）或连续卡住时先试反向、再重新选切向。
+  // 悬浮怪不跳（竖直由悬停控制）；蜘蛛另有攀爬分支，不受影响。
+  _steerDirection(dt, nx, nz) {
+    const solid = (bx, by, bz) => {
+      const id = this.world.getBlock(bx, by, bz);
+      if (id === 0) return false;
+      const def = BlockRegistry.getById(id);
+      return !!(def && def.solid && !def.passable); // 与 EntityPhysics 同口径（开门态可穿）
+    };
+    const x = this.position.x, y = this.position.y, z = this.position.z;
+    const height = this.height, half = this.half;
+
+    // 卡住检测：每 0.6s 看一次水平位移（只在 chase 路径里计，被击退的位移也算"动了"）
+    this._navCheckTimer -= dt;
+    if (this._navCheckTimer <= 0) {
+      this._navCheckTimer = STUCK_CHECK;
+      const moved = Math.hypot(x - this._navAnchor.x, z - this._navAnchor.z);
+      if (moved < STUCK_DISTANCE) this._navStuck++;
+      else this._navStuck = 0;
+      this._navAnchor.set(x, y, z);
+    }
+
+    const jump = () => {
+      if (!this.flying && this.onGround) this.velocity.y = MOB_JUMP_VELOCITY;
+    };
+
+    const near = probeAhead(solid, x, y, z, nx, nz, height, half, NEAR_PROBE);
+    if (near.kind === 'step') jump();
+
+    if (this._navSide === 0 && near.kind === 'wall') {
+      const d = chooseDetour(solid, x, y, z, nx, nz, height, half);
+      this._navDirX = d.x;
+      this._navDirZ = d.z;
+      this._navSide = 1;
+      this._navStuck = 0;
+    }
+
+    if (this._navSide !== 0) {
+      const far = probeAhead(solid, x, y, z, nx, nz, height, half, FAR_PROBE);
+      if (near.kind !== 'wall' && far.kind !== 'wall') {
+        // 前方近/远都通：结束绕行、恢复直追
+        this._navSide = 0;
+        this._navStuck = 0;
+        return { x: nx, z: nz };
+      }
+      // 绕行方向被堵（墙角）或连续没位移 → 先反向，反向也堵就重新选切向
+      const along = probeAhead(solid, x, y, z, this._navDirX, this._navDirZ, height, half, NEAR_PROBE);
+      if (along.kind === 'wall' || this._navStuck >= 2) {
+        let bx = -this._navDirX, bz = -this._navDirZ;
+        if (probeAhead(solid, x, y, z, bx, bz, height, half, NEAR_PROBE).kind === 'wall') {
+          const d = chooseDetour(solid, x, y, z, nx, nz, height, half);
+          bx = d.x;
+          bz = d.z;
+        }
+        this._navDirX = bx;
+        this._navDirZ = bz;
+        this._navStuck = 0;
+      }
+      // 绕行方向上的台阶（沿墙小坡）也跳
+      const along2 = probeAhead(solid, x, y, z, this._navDirX, this._navDirZ, height, half, NEAR_PROBE);
+      if (along2.kind === 'step') jump();
+      return { x: this._navDirX, z: this._navDirZ };
+    }
+
+    return { x: nx, z: nz };
   }
 
   isBlocked(nx, nz) {
