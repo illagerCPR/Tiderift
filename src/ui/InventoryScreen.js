@@ -41,6 +41,13 @@ function emblemSlotIcon() {
 }
 
 
+// B57：创造栏固定高度（全局 box-sizing:border-box，故这里含边框 8 + 内边距 24）——
+// 页签切换不再改变面板高度。构成：边框内边距 32 + 页签行 33 + 下边距 8 + 搜索行 44 + 下边距 8
+// + 物品网格 320 + 快捷栏上边距 8 + 快捷栏 52。
+const CREATIVE_GRID_H = 320;
+const CREATIVE_PANEL_H = 32 + 33 + 8 + 44 + 8 + CREATIVE_GRID_H + 8 + 52;
+
+
 export class InventoryScreen {
   constructor(inventory, player, game) {
     this.inventory = inventory;
@@ -165,6 +172,7 @@ export class InventoryScreen {
   renderSurvival() {
     this.panel.innerHTML = '';
     this.panel.style.width = 'max-content';
+    this.panel.style.height = ''; // B57：生存背包按内容自适应（固定高度只属于创造栏）
     this._renderSurvivalContent(true);
   }
 
@@ -298,6 +306,10 @@ export class InventoryScreen {
   renderCreative() {
     this.panel.innerHTML = '';
     this.panel.style.width = 'max-content';
+    // B57：创造栏面板固定高度——页签切换时（分类物品数不同 / 生存物品栏布局不同）不再上下跳动。
+    // 全局 box-sizing:border-box，CREATIVE_PANEL_H 是含边框+内边距的总高 505 = 32 + 473；
+    // 473 = 页签 33 + 8 + 搜索行 44 + 8 + 网格 320 + 8 + 快捷栏 52。
+    this.panel.style.height = `${CREATIVE_PANEL_H}px`;
 
     // 页签行（Build 11）：8 分类 + 「生存物品栏」（原版式末位页签）
     const tabs = [...CREATIVE_CATEGORIES.map(id => [id, t(CATEGORY_LABEL_KEYS[id])]), ['survival', t('生存物品栏')]];
@@ -306,7 +318,8 @@ export class InventoryScreen {
     this.panel.appendChild(tabBar);
 
     if (this.creativeTab === 'survival') {
-      // 生存物品栏页签：与生存模式背包同布局（盔甲 + 合成 2×2 + 背包 + 快捷栏），可正常穿戴/合成
+      // 生存物品栏页签：与生存模式背包同布局（盔甲 + 合成 2×2 + 背包 + 快捷栏），可正常穿戴/合成。
+      // 高度由上面的固定面板兜住，内容顶端对齐（与原版创造栏的生存页一致）。
       this.craftSize = 2;
       this._renderSurvivalContent(false);
       return;
@@ -339,9 +352,10 @@ export class InventoryScreen {
     searchRow.appendChild(destroy);
     this.panel.appendChild(searchRow);
 
-    // 物品格网（按当前分类或搜索结果）
+    // 物品格网（按当前分类或搜索结果）。B57：高度固定（不再 max-height）——
+    // 各分类物品数不同时网格高度恒定，页签切换不改变面板高度。
     this._creativeGridEl = document.createElement('div');
-    this._creativeGridEl.style.cssText = 'display: grid; grid-template-columns: repeat(9, 44px); gap: 2px; max-height: 320px; overflow-y: auto; background: #8b8b8b; padding: 4px;';
+    this._creativeGridEl.style.cssText = `display: grid; grid-template-columns: repeat(9, 44px); gap: 2px; height: ${CREATIVE_GRID_H}px; overflow-y: auto; background: #8b8b8b; padding: 4px; box-sizing: border-box;`;
     this.panel.appendChild(this._creativeGridEl);
     this._renderCreativeGrid();
 

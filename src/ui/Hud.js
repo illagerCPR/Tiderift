@@ -31,9 +31,11 @@ export class Hud {
     
     // B51 R4：回响条（仅启用魔法的世界显示；经验条上方一行）
     this.echoBar = document.createElement('div');
-    // 位置：快捷栏左侧（右侧让给第一人称手持物，正上方是血量/经验条）
+    // 位置：快捷栏左侧（右侧让给第一人称手持物，正上方是血量/经验条）。
+    // B57：左移到 calc(50% - 430px)——原 -390px 的右端会压住快捷栏左侧的飞行翅翼
+    //（wingIcon 占 50%-252px 起 44px 宽）。右端留 8px 间距，wings/回响互不遮挡。
     this.echoBar.style.cssText = `
-      position: absolute; bottom: 40px; left: calc(50% - 390px);
+      position: absolute; bottom: 40px; left: calc(50% - 430px);
       width: 170px; height: 8px; background: rgba(0,0,0,0.5); border: 1px solid #2f4a52;
       z-index: 9; display: none;
     `;
@@ -50,8 +52,9 @@ export class Hud {
 
     // B54 R2：蓄力条（回响条下方一条细条，仅在按住焦点蓄力时显示）
     this.chargeBar = document.createElement('div');
+    // B57：与回响条同一左移量，保持两条左端对齐且不压飞行翅翼。
     this.chargeBar.style.cssText = `
-      position: absolute; bottom: 30px; left: calc(50% - 390px);
+      position: absolute; bottom: 30px; left: calc(50% - 430px);
       width: 170px; height: 4px; background: rgba(0,0,0,0.5); border: 1px solid #4a3a22;
       z-index: 9; display: none;
     `;
