@@ -113,6 +113,7 @@ PURE_NODE_SUITES=(
     extra-synergy-unit          # B56 R1/R2 双开联动（纯 node：压印机 id 钉值·双模块归属与单开拒绝·槽位路由·1:1 守恒·缺残片/缺压/产物满·风压超载真值表/账本有界/1.5 倍速·服务端两条写入路径·i18n 九键）
     extra-matrix                # B56 R3 四组合世界规则矩阵（纯 node：四种清单各自的创建/读取/导入导出/屏幕与配方可见性/门控真值表/换维透传/无串扰）
     build56-perf                # B56 R4 性能与资源收尾（纯 node：全关零常驻/满预算 512 方块的 tick 与拓扑预算/过载线性扫描/弹体与粒子池上限/dispose 释放）
+    build57-polish               # B57 打磨批次（纯 node：创造栏固定高度/HUD 回响与翅翼去重叠/怪物 1 格台阶与 2 格挡墙绕行/GitLab Pages 流水线形状与本地环境禁词/全景额外内容单机位）
 )
 
 for t in "${PURE_NODE_SUITES[@]}"; do

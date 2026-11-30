@@ -89,3 +89,11 @@
 - **回归 `tests/build48-bed-door.mjs`**：3 个 seed 的每个 `bed_foot` 必须有同朝向、同 `baseBlock` 的相邻
   `bed_head`，头尾数量相等、床格未被覆盖。
 - 旧存档里的村庄区块重生成时自动变成双格床（结构块不进账本）；玩家自己放的床本来就是两格，不受影响。
+
+### B57 批次备忘——全景改为额外内容展示（单机位连续）
+
+- **B25 的「烘焙世界禁用结构生成（画面零建筑）」在 B57 作废**：用户要求菜单全景体现 B51-56 的额外内容（工业 / 魔法）。
+- `PanoramaBake`：`SEED = 193`（该种子下潮工断坊 `(168,152)` 与主世界回响遗迹 `(168,136)` 仅隔 16 格）；`new World(SEED, undefined, { extraContent: { schema:1, industry:true, magic:true } })` 并**恢复结构生成**。
+- 选点 `pickExtraShowcase(gen)`：用 `structureManager.ensureRecord` 在 ±2 cell 内找最近的断坊/回响遗迹对；机位放在两处连线中点的侧向，侧向距离 `d/2 / tan(24°)` 钳 14~30 格（目标夹角约 48°），两侧取地表更平坦、不在海面以下的一侧；六面仍从**同一 center** 拍摄（连续无分界），yaw 让 +Z 面对两处的中点。找不到成对结构时退回 B25 的 `pickPanoramaSpot`（多群系交界）。
+- 烘焙产物仍是 `res/panorama/{px,nx,py,ny,pz,nz}.jpg`（512²，py 为天空面，压缩后体积天然偏小）。
+- `tests/build25-fixes.mjs` 的「禁结构」断言已同步改为「恢复结构」；`tests/build57-polish.mjs` ⑤ 守种子/清单/单机位/六张贴图。

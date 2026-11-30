@@ -1,0 +1,36 @@
+# GitLab CI —— 构建客户端静态站并发布到 GitLab Pages
+#
+# 作用：在 GitLab 侧把 Vite 产物发布成可访问的网页版游戏；
+# GitHub 侧仍由 .github/workflows/ 负责 CI 与 GitHub Pages，两份流水线互不影响。
+#
+# 要点：
+#   1. 作业名必须是 pages，并声明 pages:（产物最终在 public/ 下）。
+#   2. vite.config.js 的 base 已是 './'，站点挂在子路径下也能正确加载脚本与资源。
+#   3. 只在默认分支部署，避免每个分支的构建覆盖线上站点。
+#   4. 依赖安装走公共 npm 镜像，提高依赖安装的稳定性。
+#   5. npm ci 使用仓库内的 package-lock.json（锁版本、可复现）。
+#
+# 镜像标签、构建命令、产物目录可随项目需要调整。
+
+pages:
+  stage: deploy
+  image: node:22-alpine
+  timeout: 20 minutes
+  interruptible: true
+  variables:
+    NPM_CONFIG_REGISTRY: https://registry.npmmirror.com
+    NPM_CONFIG_FUND: 'false'
+    NPM_CONFIG_AUDIT: 'false'
+  script:
+    - npm ci
+    - npm run build
+    - rm -rf public
+    - mv dist public
+    - test -f public/index.html
+  pages: true
+  artifacts:
+    paths:
+      - public
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
