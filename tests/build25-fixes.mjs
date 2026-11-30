@@ -1,9 +1,10 @@
 // build25-fixes.mjs -- Build 25（村庄耕地麦田 + 树让位结构 + 多群系无建筑全景）回归（node 直跑，无需服务器）
+// B57 起：全景改为展示额外内容、烘焙世界恢复结构生成——本节对应断言已同步（单机位连续性不变）。
 // 断言：
 //   ① 树让位结构：footprintsNear/disabled 源码绊线 + 行为级（seed 20250903 村庄足迹本体
 //     与外扩1内树冠方块数=0，周边环带仍有树——修复前树冠伸进建筑）
 //   ② 村庄农田改原版式：行为级（耕地+每格 wheat_crop_0..7+水渠贴耕地）+ 源码绊线（melon 移除）
-//   ③ 全景烘焙：结构禁用 + 单机位多群系交界选点（同点六面连续拍摄）+ 光照增强默认完整档绊线
+//   ③ 全景烘焙：单机位连续拍摄 + 多群系交界选点（B57 起作为额外内容展示机位的兜底）+ 光照增强默认完整档绊线
 //   ④ BUILD = 26（B26 流体模拟批次 bump）
 import { readFileSync } from 'fs';
 import { TerrainGenerator } from '../src/world/terrain.js';
@@ -138,8 +139,10 @@ function farmWaterAt(at, nameOf, rec) {
 // ── ③ 全景烘焙：禁结构 + 单机位多群系交界 + 同点六面连续拍摄 ──
 {
   const bake = srcOf('../src/render/PanoramaBake.js');
-  ok(bake.includes('structureManager.disabled = true'), '烘焙世界禁用结构生成（画面零建筑）');
-  ok(bake.includes('function pickPanoramaSpot'), '单机位多群系交界选点存在');
+  // B57（2026-12-01）：全景改为"额外内容展示"，烘焙世界恢复结构生成（原"画面零建筑"口径作废）；
+  // 单机位连续拍摄与多群系交界选点（现在作为找不到成对遗迹时的兜底）保持不变。
+  ok(bake.includes('structureManager.disabled = true') === false, 'B57：烘焙世界恢复结构生成（额外内容入镜）');
+  ok(bake.includes('function pickPanoramaSpot'), '单机位多群系交界选点存在（额外内容机位的兜底）');
   ok(bake.includes('const SPOT_PROBES'), '群系多样性探针集存在');
   ok(bake.includes('Biomes.MUSHROOM_FIELDS'), '蘑菇岛入镜优先（斑块锚点）');
   ok(bake.includes('avoidWaterYaw'), '水平面避水偏航存在');

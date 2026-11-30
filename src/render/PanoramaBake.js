@@ -4,6 +4,9 @@
 // 烘焙时云层隐藏（播放器单独叠加动态云），体素光定格上午。
 // Build 25 返工：机位回归"同一地点"（六面共享一个 center → cubemap 连续无分界），
 // 选点改为多群系交界（蘑菇岛边缘优先入镜）；烘焙世界禁用结构生成 → 画面零建筑。
+// Build 57：全景改为"额外内容展示"——世界清单开启工业+魔法并恢复结构生成，
+// 优先找一对相邻的潮工断坊与主世界回响遗迹，机位放在两者连线的延长线上，让两处
+// 新内容同框；找不到成对结构时退回 B25 的多群系交界选点。仍是单机位六面 → 连续无分界。
 // 完整光照增强档（ACES+PostFX+真反射+太阳阴影，4 子项全开）沿用 Build 24 接线。
 import * as THREE from 'three';
 import { World } from '../core/World.js';
@@ -19,8 +22,10 @@ import { SunShadow } from './SunShadow.js';
 import { Biomes } from '../world/biomes.js';
 
 export const PANO_SIZE = 512;
-const SEED = 20250903;
+const SEED = 193;              // B57：该种子下潮工断坊(168,152)与回响遗迹(168,136)仅隔 16 格
 const RADIUS = 5;
+// B57：全景要展示的额外内容清单（工业 + 魔法双开；结构生成随之恢复）
+const EXTRA_CONTENT = Object.freeze({ schema: 1, industry: true, magic: true });
 
 // 六面拍摄方向（普通 2D 语义：up 正常，天在图上方；py/ny 特殊 up 由播放端 BoxGeometry UV 校准）
 const FACES = [
@@ -97,6 +102,77 @@ function vantageOk(gen, x, z) {
   return maxH - minH <= 10;
 }
 
+// B57：额外内容展示选点——找最近的一对「潮工断坊 + 主世界回响遗迹」，机位放在两者
+// 连线的侧向，让两处大约呈 48° 夹角：同框且不互相遮挡（360° cubemap 仍从同一机位拍）。
+// 只有一种结构时放在它斜外侧约 28 格；一处都找不到返回 null（调用方退回多群系交界选点）。
+function pickExtraShowcase(gen) {
+  const sm = gen && gen.structureManager;
+  if (!sm) return null;
+  const scan = (typeName, radiusCells) => {
+    const out = [];
+    for (let cx = -radiusCells; cx <= radiusCells; cx++) {
+      for (let cz = -radiusCells; cz <= radiusCells; cz++) {
+        const rec = sm.ensureRecord(typeName, cx, cz);
+        if (rec) out.push(rec);
+      }
+    }
+    return out;
+  };
+  const workshops = scan('tide_workshop', 2);
+  const echoes = scan('echo_rain', 2);
+  let best = null;
+  for (const a of workshops) {
+    for (const b of echoes) {
+      const d = Math.hypot(a.ax - b.ax, a.az - b.az);
+      if (!best || d < best.d) best = { d, a, b };
+    }
+  }
+  if (best) {
+    const { a, b } = best;
+    const midX = (a.ax + b.ax) / 2, midZ = (a.az + b.az) / 2;
+    // 机位放在两处遗迹连线的侧面，让两处呈约 48° 的夹角——同框但不互相遮挡。
+    // tan(24°) 由目标夹角反推侧向距离；夹在 14~30 格之间，保证近景可辨且不糊在脸上。
+    const h = Math.max(14, Math.min(30, (best.d / 2) / Math.tan((24 * Math.PI) / 180)));
+    const len = best.d || 1;
+    const ux = (b.ax - a.ax) / len, uz = (b.az - a.az) / len;
+    const px = -uz, pz = ux;
+    const cand = [
+      { x: Math.round(midX + px * h), z: Math.round(midZ + pz * h) },
+      { x: Math.round(midX - px * h), z: Math.round(midZ - pz * h) },
+    ];
+    // 选两侧里更平坦、且不在海面以下的一侧（此处尚不能加载区块，只能用地表基准高度）
+    const score = (c) => {
+      const h0 = gen.getBaseHeight(c.x, c.z);
+      let mn = h0, mx = h0;
+      for (const [ox, oz] of [[4, 0], [-4, 0], [0, 4], [0, -4]]) {
+        const hh = gen.getBaseHeight(c.x + ox, c.z + oz);
+        mn = Math.min(mn, hh);
+        mx = Math.max(mx, hh);
+      }
+      return (mx - mn) * 10 + Math.max(0, 64 - h0) * 5;
+    };
+    cand.sort((p1, p2) => score(p1) - score(p2));
+    return {
+      x: cand[0].x,
+      z: cand[0].z,
+      focusX: Math.round(midX),
+      focusZ: Math.round(midZ),
+      pairDistance: best.d,
+      kind: 'pair',
+    };
+  }
+  const only = workshops[0] || echoes[0];
+  if (!only) return null;
+  return {
+    x: only.ax + 20,
+    z: only.az + 20,
+    focusX: only.ax,
+    focusZ: only.az,
+    pairDistance: 0,
+    kind: workshops.length ? 'workshop' : 'echo',
+  };
+}
+
 function pickPanoramaSpot(gen) {
   let best = null;
   const consider = (x, z, dist) => {
@@ -168,8 +244,8 @@ async function buildWorldScene() {
   if (scene.fog) { scene.fog.near = 38; scene.fog.far = 90; }
   sky.time = 0.42; // 上午光线
 
-  const world = new World(SEED);
-  world.generator.structureManager.disabled = true; // 全景要求画面零建筑
+  // B57：开启额外内容清单并恢复结构生成（全景要展示潮工断坊与回响遗迹）
+  const world = new World(SEED, undefined, { extraContent: EXTRA_CONTENT });
   const allSvgs = { ...BlockSVGDefinitions, ...ItemSVGDefinitions };
   const { atlasTexture, atlasUV } = await SVGTextures.buildAtlas(allSvgs);
   let builder = null;
@@ -177,8 +253,13 @@ async function buildWorldScene() {
     const waterTexture = await SVGTextures.buildRepeatTexture(allSvgs['water'] || '', 'water');
     builder = new ChunkMeshBuilder(world, atlasTexture, atlasUV, waterTexture);
 
-    console.log('[Bake] 阶段1: 图集完成(结构生成已禁用)');
-    const spot = pickPanoramaSpot(world.generator);
+    console.log('[Bake] 阶段1: 图集完成(结构生成已开启; 额外内容=' + JSON.stringify(EXTRA_CONTENT) + ')');
+    const showcase = pickExtraShowcase(world.generator);
+    const spot = showcase || pickPanoramaSpot(world.generator);
+    if (showcase) {
+      console.log('[Bake] 额外内容机位: 两处遗迹间距', showcase.pairDistance,
+        '机位', showcase.x, showcase.z, '焦点', showcase.focusX, showcase.focusZ);
+    }
     const cx0 = Math.floor(spot.x / CHUNK_SIZE), cz0 = Math.floor(spot.z / CHUNK_SIZE);
     let i = 0;
     for (let dx = -RADIUS; dx <= RADIUS; dx++) {
@@ -197,8 +278,16 @@ async function buildWorldScene() {
       }
     }
     const center = new THREE.Vector3(spot.x + 0.5, top + 6, spot.z + 0.5);
-    const yaw = avoidWaterYaw(world, spot.x, spot.z);
-    console.log('[Bake] 阶段3: 机位选定', spot.x, spot.z, '多样性分', spot.score, '避水yaw', yaw.toFixed(2));
+    // B57：展示机位时把 +Z 面正对两处遗迹（yaw=0 时 +Z 面朝 +Z 方向）；
+    // 普通机位仍用避水 yaw，延续 B25 的取景口径。
+    const yaw = showcase
+      ? Math.atan2(showcase.focusX - showcase.x, showcase.focusZ - showcase.z)
+      : avoidWaterYaw(world, spot.x, spot.z);
+    if (showcase) {
+      console.log('[Bake] 阶段3: 展示机位', spot.x, spot.z, '焦点朝向 yaw', yaw.toFixed(2));
+    } else {
+      console.log('[Bake] 阶段3: 机位选定', spot.x, spot.z, '多样性分', spot.score, '避水yaw', yaw.toFixed(2));
+    }
     sky.clouds.visible = false;
     i = 0;
     for (const [, chunk] of world.chunks) {
