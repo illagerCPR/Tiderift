@@ -1,6 +1,7 @@
 // Sky.js -- 天空、太阳、月亮、云层、星空、雾
 import * as THREE from 'three';
 import { VoxelLightUniforms } from './VoxelLight.js';
+import { SKY_STOPS, sampleSkyStops, sunHaloColor, createSkyMaterial } from './SkyGradient.js';
 
 // 确定性整数 hash（云纹理网格噪声用，结果可复现）
 function hash2i(i, j) {
@@ -104,7 +105,9 @@ export class Sky {
     // 天空盒（大球）：每帧跟随玩家位置——固定在原点时玩家走远后球面超出相机
     // far(1000) 被裁剪，露出黑色 clear color（"远处天空纯黑"根因）
     const skyGeo = new THREE.SphereGeometry(500, 32, 16);
-    const skyMat = new THREE.MeshBasicMaterial({ side: THREE.BackSide, fog: false });
+    // B59 R3：渐变天空材质（天顶/地平线双色 + 天体光晕）；uMode = 0 退化为纯色，
+    // 与 B58 的纯色球逐像素一致（关闭/基础档与固定天色维度走这条路径）
+    const skyMat = createSkyMaterial();
     this.skyMesh = new THREE.Mesh(skyGeo, skyMat);
     this.skyMesh.frustumCulled = false; // 包围球包住相机，视锥剔除无意义且可能误裁
     scene.add(this.skyMesh);
@@ -169,6 +172,12 @@ export class Sky {
     this.dimDef = null;
     this._fixedColor = null;
     this._tmpColor = new THREE.Color();
+    // B59 R3 天空/大气状态
+    this._gradientOn = false;                       // 完整档才启用渐变（Settings 写入）
+    this.skyColor = new THREE.Color(0.45, 0.70, 1.0);   // 当前生效的天空基色（雾/水面反射取它）
+    this.zenithColor = new THREE.Color(0.45, 0.70, 1.0);
+    this.horizonColor = new THREE.Color(0.45, 0.70, 1.0);
+    this._flatColor = new THREE.Color(0.45, 0.70, 1.0);
     this._showClouds = true;
     this._cloudsY = 140;
     this.cloudsEnabled = true; // settings.clouds 写入（applySettings），与维度显隐相与
@@ -284,16 +293,73 @@ export class Sky {
     this.clouds.visible = this._showClouds && this.cloudsEnabled;
     this.cloudTex.offset.set((playerPos.x + this.wind) / 1536, playerPos.z / 1536);
 
-    // 天空颜色插值（无天光维度用档案固定色，雾色同步；终局演出包络混入潮色）
-    let c = this._fixedColor
-      ? this._tmpColor.setRGB(this._fixedColor[0], this._fixedColor[1], this._fixedColor[2])
+    // ── 天空与大气（B59 R3）────────────────────────────────────────────
+    // ① 旧平色：关闭/基础档 + 固定天色维度用它，与 B58 完全一致
+    const flat = this._fixedColor
+      ? this._flatColor.setRGB(this._fixedColor[0], this._fixedColor[1], this._fixedColor[2])
       : this.interpolateSkyColor(this.time);
+    // ② 渐变档：天顶/地平线两色（固定天色维度若档案给了 zenith/horizon 也走渐变）
+    const prof = (this.dimDef && this.dimDef.sky) || null;
+    if (this._gradientOn && prof && prof.zenith && prof.horizon) {
+      this.zenithColor.setRGB(prof.zenith[0], prof.zenith[1], prof.zenith[2]);
+      this.horizonColor.setRGB(prof.horizon[0], prof.horizon[1], prof.horizon[2]);
+    } else if (this._gradientOn && !this._fixedColor) {
+      const [z, h] = sampleSkyStops(SKY_STOPS, this.time);
+      this.zenithColor.setRGB(z[0], z[1], z[2]);
+      this.horizonColor.setRGB(h[0], h[1], h[2]);
+    } else {
+      this.zenithColor.copy(flat);
+      this.horizonColor.copy(flat);
+    }
+    // ③ 终局演出包络（四界同潮）：两色一起向潮色靠拢，停写即回落
+    let flatOut = flat;
     if (this.finaleOverride) {
       const ov = this.finaleOverride;
-      c = c.lerp(this._finaleColor.setRGB(ov.sky[0], ov.sky[1], ov.sky[2]), Math.min(1, Math.max(0, ov.strength)));
+      const k = Math.min(1, Math.max(0, ov.strength));
+      const fc = this._finaleColor.setRGB(ov.sky[0], ov.sky[1], ov.sky[2]);
+      this.zenithColor.lerp(fc, k);
+      this.horizonColor.lerp(fc, k);
+      flatOut = this._flatColor.copy(flat).lerp(fc, k);
     }
-    this.skyMesh.material.color.copy(c);
-    if (this.scene.fog) this.scene.fog.color.copy(c);
+    // ④ 雾色与水面反射色：渐变档取地平线色（天空与雾连续），其余档取平色
+    const gradientOn = this._gradientOn && (this.zenithColor.r !== this.horizonColor.r
+      || this.zenithColor.g !== this.horizonColor.g || this.zenithColor.b !== this.horizonColor.b);
+    this.skyColor.copy(gradientOn ? this.horizonColor : flatOut);
+    const m = this.skyMesh.material.uniforms;
+    m.uZenith.value.copy(this.zenithColor);
+    m.uHorizon.value.copy(this.horizonColor);
+    m.uMode.value = gradientOn ? 1 : 0;
+    // ⑤ 天体光晕：白天跟太阳、夜里跟月亮；贴地平线最强，正午只留一层薄晕
+    const sunH = Math.max(-1, Math.min(1, sunY / 200));
+    if (this.sun.visible) {
+      const halo = sunH >= 0 ? 1 : 0;
+      const dirY = Math.abs(sunH);
+      const nearHorizon = Math.max(0, 1 - dirY / 0.30);
+      if (halo) {
+        m.uHaloDir.value.copy(this.sunLight.position);
+        const hc = sunHaloColor(sunH);
+        m.uHaloColor.value.setRGB(hc[0], hc[1], hc[2]);
+        m.uHaloStrength.value = (0.22 + 0.78 * nearHorizon) * Math.min(1, Math.max(0, sunH / 0.06));
+      } else {
+        // 月亮：冷色薄晕（方向 = -sunDir），强度只在夜间可见
+        m.uHaloDir.value.copy(this.sunLight.position).multiplyScalar(-1);
+        m.uHaloColor.value.setRGB(0.62, 0.72, 1.0);
+        m.uHaloStrength.value = 0.22 * Math.min(1, Math.max(0, -sunH / 0.06));
+      }
+    } else {
+      m.uHaloStrength.value = 0;
+    }
+    if (this.scene.fog) this.scene.fog.color.copy(this.skyColor);
+  }
+
+  // 渐变天空开关（完整档）：切档即时生效，不重建任何网格
+  setAtmosphere(on) {
+    this._gradientOn = !!on;
+    if (!this._gradientOn) {
+      this.zenithColor.copy(this.skyColor);
+      this.horizonColor.copy(this.skyColor);
+      this.skyMesh.material.uniforms.uMode.value = 0;
+    }
   }
 
   interpolateSkyColor(t) {

@@ -56,6 +56,9 @@ export const DIMENSIONS = {
     // skyLightLevel 恒 1 → 体素光 uDayLight 恒定全亮（与下界同款覆盖路径，但天光仍正常传播）
     sky: {
       fixedColor: [0.45, 0.70, 1.0], polarDay: true,
+      // B59 R3：完整档在该维度也用渐变天（天顶更深、地平线更亮），雾取地平线色；
+      // fixedColor 仍是关闭/基础档与复潮回滚的单一真相
+      zenith: [0.30, 0.55, 0.95], horizon: [0.62, 0.80, 1.0],
       celestials: true, clouds: true, cloudsY: 190, fog: { color: null, nearK: 0.5, farK: 0.95 },
     },
     light: { hasSkylight: true, skyLightLevel: 1.0 },

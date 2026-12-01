@@ -178,12 +178,14 @@ const near = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps;
 // ── ④ 档位能力表 ───────────────────────────────────────────────────────
 {
   ok(Object.keys(GFX_TIERS).sort().join(',') === 'basic,full,off', '能力表恰有三档 off/basic/full');
-  const caps = ['lightmap', 'waterFx', 'cloudShadow', 'bloom', 'godRays', 'planarReflection', 'shadows'];
-  ok(caps.every((k) => typeof GFX_TIERS.full[k] === 'boolean'), '三档能力字段齐全（7 项）');
-  ok(caps.every((k) => !GFX_TIERS.off[k]), '关闭档 7 项能力全关（画面 = 旧管线）');
+  const caps = ['lightmap', 'waterFx', 'cloudShadow', 'atmosphere', 'bloom', 'godRays', 'planarReflection', 'shadows'];
+  ok(caps.every((k) => typeof GFX_TIERS.full[k] === 'boolean'), '三档能力字段齐全（8 项，含 R3 大气）');
+  ok(caps.every((k) => !GFX_TIERS.off[k]), '关闭档 8 项能力全关（画面 = 旧管线）');
   let basicOnly = GFX_TIERS.basic.waterFx && GFX_TIERS.basic.cloudShadow;
   for (const k of caps) if (k !== 'waterFx' && k !== 'cloudShadow' && GFX_TIERS.basic[k]) basicOnly = false;
   ok(basicOnly, '基础档只开水面反射 + 云影（与 B58 基础档行为一致）');
+  ok(GFX_TIERS.full.atmosphere && !GFX_TIERS.basic.atmosphere && !GFX_TIERS.off.atmosphere,
+    '大气（渐变天空/高度雾）只在完整档开启');
   ok(GFX_TIERS.full.lightmap && !GFX_TIERS.basic.lightmap && !GFX_TIERS.off.lightmap,
     '光模只在完整档开启（关闭/基础档走旧线性管线）');
   ok(caps.every((k) => !GFX_TIERS.basic[k] || GFX_TIERS.full[k]), '能力单调包含：basic ⊆ full');

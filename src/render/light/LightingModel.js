@@ -101,18 +101,19 @@ export function evaluate(skyLevel, blockLevel, state, out = { r: 0, g: 0, b: 0 }
 // ── 档位能力表（新增效果只改这一处的门控真相）────────────────────────────
 // off   = 旧管线原样（任何增强都不参与）
 // basic = 旧管线 + 水面反射 + 云影（与 B58 基础档行为一致）
-// full  = 全部增强（光模 / 后处理 / 平面真反射 / 阴影 / 体积光）
+// full  = 全部增强（光模 / 大气 / 后处理 / 平面真反射 / 阴影 / 体积光）
+// atmosphere = 渐变天空 + 雾色取地平线 + 高度雾（B59 R3）
 export const GFX_TIERS = {
   off: {
-    lightmap: false, waterFx: false, cloudShadow: false,
+    lightmap: false, waterFx: false, cloudShadow: false, atmosphere: false,
     bloom: false, godRays: false, planarReflection: false, shadows: false
   },
   basic: {
-    lightmap: false, waterFx: true, cloudShadow: true,
+    lightmap: false, waterFx: true, cloudShadow: true, atmosphere: false,
     bloom: false, godRays: false, planarReflection: false, shadows: false
   },
   full: {
-    lightmap: true, waterFx: true, cloudShadow: true,
+    lightmap: true, waterFx: true, cloudShadow: true, atmosphere: true,
     bloom: true, godRays: true, planarReflection: true, shadows: true
   }
 };

@@ -58,7 +58,11 @@ const saveSrc = readFileSync('./src/core/SaveSystem.js', 'utf8');
 ok(!saveSrc.includes('_finaleTide') && !saveSrc.includes('finaleTide'), '演出窗口零持久化（SaveSystem 无 finaleTide 字段）');
 const skySrc = readFileSync('./src/render/Sky.js', 'utf8');
 ok(skySrc.includes('this.finaleOverride = null;'), 'Sky 演出覆盖字段（逐帧写入模式）');
-ok(skySrc.includes('c.lerp(') && skySrc.includes('finaleOverride'), 'Sky 天色每帧包络混入（停写自动回落）');
+// B59 R3：天色从"单一纯色"改为"天顶 + 地平线两色"，演出包络必须同时作用于两者
+// （外加上低档用的纯色），三条都要能被包络混入，停写即回落。
+const finaleBlends = (skySrc.match(/\.lerp\(fc, k\)/g) || []).length;
+ok(finaleBlends >= 3, 'Sky 天色（天顶/地平线/纯色）每帧包络混入（停写自动回落），当前 ' + finaleBlends + ' 处');
+ok(skySrc.includes('if (this.finaleOverride)'), 'Sky 演出覆盖仍是每帧读取字段（零持久化）');
 const gameSrc = readFileSync('./src/player/Game.js', 'utf8');
 const afSrc = readFileSync('./src/player/AetherFinale.js', 'utf8'); // 轮 8 步 7：终局域逻辑迁出 Game
 ok(afSrc.includes('g.sky.finaleOverride = null; // 天色每帧重算，停写自动回落'), '停写清 finaleOverride（零还原动作）');

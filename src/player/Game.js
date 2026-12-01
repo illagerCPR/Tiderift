@@ -119,6 +119,7 @@ export class Game {
     this.container = container;
     this.renderer = new Renderer(container);
     this.sky = new Sky(this.renderer.scene);
+    this._cloudWhite = new THREE.Color(1, 1, 1); // B59 R3：云色向白靠拢的比例基准（避免每帧分配）
     this.player = new Player(this.renderer.camera);
     this.physics = new Physics(null);
     this.controls = new Controls(this.renderer.domElement, this.player);
@@ -1833,7 +1834,7 @@ export class Game {
     VoxelLightUniforms.uTime.value += dt;
     VoxelLightUniforms.uSunDir.value.copy(this.sky.sunLight.position);
     VoxelLightUniforms.uSunColor.value.copy(this.sky.sunLight.color);
-    VoxelLightUniforms.uSkyColor.value.copy(this.sky.skyMesh.material.color);
+    VoxelLightUniforms.uSkyColor.value.copy(this.sky.skyColor); // B59 R3：渐变档取地平线色（天空/雾/反射连续）
     VoxelLightUniforms.uWind.value = this.sky.wind;
     VoxelLightUniforms.uCloudsY.value = this.sky._cloudsY || 140;
     // 云影 = 设置档位 ∧ 维度云显隐（下界/末地云隐藏，clouds.visible 已含此判断）
@@ -1843,12 +1844,30 @@ export class Game {
     // 光源块提亮 HDR 供泛光取源（2.2：荧石/岩浆纹 ×2.2 > 泛光阈 1.05；雪面 0.98 不再过阈——
     // 阈 0.72 时代雪原整个被 bloom 当光源发光，用户实测白天反光刺眼）；其余档保持原值
     const full = this.settings.gfx === 'full';
-    if (this.sky.clouds) this.sky.clouds.material.color.setScalar(full ? 0.35 + 0.50 * this.sky.getLightLevel() : 1);
+    if (this.sky.clouds) {
+      if (full) {
+        // B59 R3：云染天色（晨昏云带暖、夜云偏冷），亮度随昼夜收敛——旧版只调灰阶，
+        // 晨昏会出现"灰白天 + 纯灰云"的割裂感
+        const k = 0.30 + 0.55 * this.sky.getLightLevel();
+        this.sky.clouds.material.color.copy(this.sky.horizonColor)
+          .lerp(this._cloudWhite, 0.45).multiplyScalar(k);
+      } else {
+        this.sky.clouds.material.color.setScalar(1);
+      }
+    }
     GfxState.lightBoost = full ? 2.2 : 1.0;
     if (this.chunkBuilder) this.chunkBuilder.lightMaterial.color.setScalar(GfxState.lightBoost);
     // 太阳盘同样 HDR 提亮（1.25）：泛光阈上移到 1.05 后靠它保持日冕光晕；
     // 非 full 档回 1.0（直渲输出 clamp 到 1，画面与旧版一致）
-    if (this.sky.sun) this.sky.sun.material.color.setScalar(full ? 1.25 : 1);
+    if (this.sky.sun) {
+      if (full) {
+        // B59 R3：太阳盘随天色转暖（晨昏偏橙、正午偏白），仍保持 HDR 亮度供泛光取源
+        this.sky.sun.material.color.copy(this.sky.horizonColor)
+          .lerp(this._cloudWhite, 0.45).multiplyScalar(1.25);
+      } else {
+        this.sky.sun.material.color.setScalar(1);
+      }
+    }
     // 完整档隐藏日落/日出日晕 sprite（基础/关闭档保持可见=现状）：sunGlow 是 43° 加法混合
     // sprite，晨昏时 opacity 爬到 0.9，与"晨昏天空亮度扫描区间(0.62-0.66)骑在泛光阈值上"叠加
     // → 全屏白化（t 0.27/0.71-0.76 曾真出）。太阳圆盘自身的泛光 halo 就是更好的日晕；

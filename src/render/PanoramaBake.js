@@ -302,7 +302,9 @@ async function buildWorldScene() {
       if (++i % 6 === 0) await new Promise(r => setTimeout(r, 0));
     }
     console.log('[Bake] 阶段4: mesh 完成');
-    // 天空状态落地一次：skyMesh 颜色 / 雾色 / 太阳月亮位置 / sunTint 都在 update 里初始化
+    // 天空状态落地一次：天色 / 雾色 / 太阳月亮位置 / sunTint 都在 update 里初始化
+    sky.setAtmosphere(true);                       // B59 R3：与游戏内完整档同一套渐变天空
+    VoxelLightUniforms.uFogHeight.value = 1;
     sky.update(0.016, center);
     // 体素光定格上午
     VoxelLightUniforms.uDayLight.value = 0.10 + 0.90 * sky.getLightLevel();

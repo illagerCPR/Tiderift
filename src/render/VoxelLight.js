@@ -46,6 +46,8 @@ export const VoxelLightUniforms = {  uDayLight: { value: 1.0 },                 
   uLightMode: { value: 0 },                                // 0 = 旧线性管线，1 = LUT 曲线光模
   uSkyLut: { value: skyLutTexture },                       // 天光曲线 LUT（16×16，模块加载时烘焙）
   uBlockLut: { value: blockLutTexture },                   // 方块光曲线 LUT
+  // ---- B59 R3 大气（仅完整档 uFogHeight=1 生效）----
+  uFogHeight: { value: 0 },                                // 高度雾开关 0/1（低处更浓、高空更透）
   // ---- 光照视觉增强（关闭档全部无效，保持现状画面） ----
   uTime: { value: 0 },                                     // 秒（暂停即冻结，波纹静止）
   uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.2) },    // 指向太阳（归一化，Sky.sunLight.position）
@@ -82,7 +84,8 @@ const FRAG_HEADER = [
   'uniform float uWaterFx;',
   'uniform float uLightMode;',
   'uniform sampler2D uSkyLut;',
-  'uniform sampler2D uBlockLut;'
+  'uniform sampler2D uBlockLut;',
+  'uniform float uFogHeight;'
 ].join('\n');
 
 // 云影：云格下天空光乘 0.72（与云纹理 alpha 阈值 0.60 对应，块状边界与可见云对齐）
@@ -131,6 +134,23 @@ const VOXEL_LIGHT_GLSL = [
   '}'
 ].join('\n');
 
+// B59 R3 高度雾：迷雾按碎片高度加权——低处更浓、山巅更透（uFogHeight=0 时逐字等价于
+// three 原生 <fog_fragment>，关闭/基础档画面不变）。基准海平面 58、过渡带 64 格。
+const FOG_HEIGHT_GLSL = [
+  '#ifdef USE_FOG',
+  '  #ifdef FOG_EXP2',
+  '    float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );',
+  '  #else',
+  '    float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );',
+  '  #endif',
+  '  if (uFogHeight > 0.5) {',
+  '    float alt = clamp((vWorldPos.y - 58.0) / 64.0, 0.0, 1.0);',
+  '    fogFactor = clamp(fogFactor * mix(1.35, 0.55, alt), 0.0, 1.0);',
+  '  }',
+  '  gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );',
+  '#endif'
+].join('\n');
+
 // 公共 uniform 挂载
 function injectCommonUniforms(shader) {  shader.uniforms.uDayLight = VoxelLightUniforms.uDayLight;
   shader.uniforms.uSunTint = VoxelLightUniforms.uSunTint;
@@ -150,6 +170,7 @@ function injectCommonUniforms(shader) {  shader.uniforms.uDayLight = VoxelLightU
   shader.uniforms.uLightMode = VoxelLightUniforms.uLightMode;
   shader.uniforms.uSkyLut = VoxelLightUniforms.uSkyLut;
   shader.uniforms.uBlockLut = VoxelLightUniforms.uBlockLut;
+  shader.uniforms.uFogHeight = VoxelLightUniforms.uFogHeight;
   shader.uniforms.uReflOn = VoxelLightUniforms.uReflOn;
   shader.uniforms.uReflMap = VoxelLightUniforms.uReflMap;
   shader.uniforms.uTexMatrix = VoxelLightUniforms.uTexMatrix;
@@ -221,7 +242,8 @@ export function applyVoxelLight(material) {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\n' + FRAG_HEADER + '\nvarying vec4 vUvTile;\nuniform vec2 uAtlasSpan;\nvarying vec3 vNrmW;\n' + CLOUD_SHADOW_GLSL + '\n' + LUT_SAMPLE_GLSL + '\nuniform float uShadowOn;\nuniform float uShadowStrength;\n#include <packing>\nuniform bool receiveShadow;\n#include <shadowmap_pars_fragment>')
       .replace('#include <map_fragment>', ATLAS_TILED_MAP_GLSL)
-      .replace('#include <color_fragment>', VOXEL_LIGHT_SOLID_GLSL);
+      .replace('#include <color_fragment>', VOXEL_LIGHT_SOLID_GLSL)
+      .replace('#include <fog_fragment>', FOG_HEIGHT_GLSL);
   };
 }
 
@@ -251,6 +273,7 @@ export function applyVoxelLightWater(material) {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\n' + FRAG_HEADER + '\nvarying vec3 vNrmW;\nuniform sampler2D uReflMap;\nuniform float uReflOn;\nvarying vec4 vReflUv;\n' + CLOUD_SHADOW_GLSL + '\n' + LUT_SAMPLE_GLSL)
       .replace('#include <color_fragment>', VOXEL_LIGHT_GLSL)
+      .replace('#include <fog_fragment>', FOG_HEIGHT_GLSL)
       .replace('#include <opaque_fragment>', [
         '#include <opaque_fragment>',
         'if (uWaterFx > 0.5) {',

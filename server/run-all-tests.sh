@@ -64,6 +64,7 @@ PURE_NODE_SUITES=(
     build49-debug-hand          # B49 F3 调试屏 + 手持物品隐藏手臂（纯 node：朝向/区块/时钟/帧率计/行组装/真类手臂显隐/接线绊线）
     build59-lighting-model      # B59 R1 光照内核（纯 node：亮度曲线端点与单调/LUT 量化/粒子与 GPU 同源 evaluate/档位能力表/接线绊线）
     build59-entity-light        # B59 R2 实体光照统一（纯 node：统一材质注入/克隆不丢 onBeforeCompile/闪光通道/采样与地形同式/无 Lambert 绊线）
+    build59-sky-atmos           # B59 R3 天空渐变与大气（纯 node：stops 表/插值连续性/光晕色/平色模式兼容/高度雾与接线绊线）
     end-dragon                 # 末影龙 Boss 回归（纯 node：类型注册/柱顶水晶/DragonAI 状态机/击败链路/末地门控）
     end-gateway                # 龙败奖励链回归（纯 node：折跃门注册/选址/建门/角度配对/返程喷泉门/幂等门控）
     end-city                   # 末地城结构回归（纯 node：方块/潜影贝注册/选址漏斗/落地/箱子三向/loot 保底/确定性）

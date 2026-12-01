@@ -122,6 +122,9 @@ export function applySettings(game) {
   VoxelLightUniforms.uCloudShadow.value = caps.cloudShadow ? 1 : 0; // Game.update 每帧再与维度云显隐相与
   // B59 R1：完整档走 LUT 曲线光模（关闭/基础档保持旧线性管线，画面不变）
   VoxelLightUniforms.uLightMode.value = caps.lightmap ? 1 : 0;
+  // B59 R3：渐变天空 + 雾色取地平线 + 高度雾（同样只在完整档，低档画面不变）
+  if (game.sky && typeof game.sky.setAtmosphere === 'function') game.sky.setAtmosphere(caps.atmosphere);
+  VoxelLightUniforms.uFogHeight.value = caps.atmosphere ? 1 : 0;
   // 音频（惰性引擎：ctx 未解锁时只记状态，unlock 后生效）
   audio.setEnabled(s.sound);
   audio.setVolume(s.volume / 100);
