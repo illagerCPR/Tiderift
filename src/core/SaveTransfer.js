@@ -12,6 +12,7 @@ import { BlockRegistry } from './BlockRegistry.js';
 import { ItemRegistry } from './ItemRegistry.js';
 import { normalizeExtraContent, serializeExtraContent } from '../content/ExtraContent.js';
 import { sanitizeMachineState } from './Industry.js';
+import { normalizeProgress } from './ProgressState.js';
 
 export const SAVE_FILE_FORMAT = 'tiderift-save';
 export const SAVE_FILE_VERSION = 1;
@@ -393,6 +394,8 @@ export function sanitizeSaveData(raw) {
   out.ruins = sanitizePlainObject(raw.ruins);
   out.races = sanitizePlainObject(raw.races);
   out.blueprints = Array.isArray(raw.blueprints) ? raw.blueprints : [];
+  // B58：教程/成就进度——按同一份纯函数净化（未知字段丢弃、计数夹取），不信任导入文件
+  out.progress = normalizeProgress(raw.progress);
 
   return { data: out, dropped };
 }

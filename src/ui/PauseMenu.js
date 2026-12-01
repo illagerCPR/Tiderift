@@ -40,10 +40,12 @@ export class PauseMenu {
     this.resumeBtn = this._mkBtn('继续游戏');
     this.saveBtn = this._mkBtn('保存游戏');
     this.videoBtn = this._mkBtn('设置');
+    this.guideBtn = this._mkBtn('手册'); // B58：教程章节 / 成就
     this.exitBtn = this._mkBtn('保存并回到标题', 'danger');
     this.mainView.appendChild(this.resumeBtn);
     this.mainView.appendChild(this.saveBtn);
     this.mainView.appendChild(this.videoBtn);
+    this.mainView.appendChild(this.guideBtn);
     this.mainView.appendChild(this.exitBtn);
     // 语言切换小按钮（Build 7：地球图标，无文本；进入独立语言界面）
     this.langBtn = document.createElement('button');
@@ -89,6 +91,20 @@ export class PauseMenu {
       };
       this.game.videoSettings.show();
     });
+    // B58 手册：打开教程/成就界面（叠在暂停菜单之上），关闭后回到暂停菜单（保持暂停态）
+    this.guideBtn.addEventListener('click', () => {
+      if (!this.game.guideScreen) return;
+      this.mainView.style.display = 'none';
+      this.title.textContent = t('手册');
+      this.game.guideScreen.onHide = () => {
+        this.game.guideScreen.onHide = null;
+        if (this.visible) {
+          this.mainView.style.display = 'flex';
+          this.title.textContent = t('游戏暂停');
+        }
+      };
+      this.game.guideScreen.show();
+    });
     // 语言切换：显示共用语言界面，关闭后回到暂停菜单（保持暂停态）
     this.langBtn.addEventListener('click', () => {
       if (!this.game.languageScreen) return;
@@ -119,6 +135,7 @@ export class PauseMenu {
     this.resumeBtn.textContent = t('继续游戏');
     this.saveBtn.textContent = this.saveBtn.disabled ? t('✓ 已保存') : t('保存游戏');
     this.videoBtn.textContent = t('设置');
+    this.guideBtn.textContent = t('手册');
     this.exitBtn.textContent = t('保存并回到标题');
   }
 
@@ -169,6 +186,7 @@ export class PauseMenu {
     if (this.mainView) this.mainView.style.display = 'flex';
     if (this.title) this.title.textContent = t('游戏暂停');
     if (this.game.videoSettings && this.game.videoSettings.visible) this.game.videoSettings.hide();
+    if (this.game.guideScreen && this.game.guideScreen.visible) this.game.guideScreen.hide();
   }
 
   dispose() {

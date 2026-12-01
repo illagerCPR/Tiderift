@@ -202,6 +202,24 @@ class AudioEngine {
     this._tone({ dur: 0.09, from: 520, to: 880, type: 'sine', gain: 0.22 });
   }
 
+  // —— B58 教程与成就 ——
+
+  // 教程章节解锁：两声克制的小铃（比成就音低半档，不抢戏）
+  chapterUnlocked() {
+    if (!this.ctx) return;
+    this._tone({ dur: 0.16, from: 523, to: 523, type: 'sine', gain: 0.09 });
+    this._tone({ when: 0.11, dur: 0.24, from: 784, to: 784, type: 'sine', gain: 0.07 });
+  }
+
+  // 成就达成：上行三音 + 一片高次噪（明亮、短促，不和方块音混淆）
+  achievement() {
+    if (!this.ctx) return;
+    this._tone({ dur: 0.14, from: 659, to: 659, type: 'sine', gain: 0.16 });
+    this._tone({ when: 0.11, dur: 0.16, from: 880, to: 880, type: 'sine', gain: 0.14 });
+    this._tone({ when: 0.22, dur: 0.34, from: 1319, to: 1319, type: 'triangle', gain: 0.10 });
+    this._noise({ when: 0.02, dur: 0.3, filter: 'highpass', freq: 5200, q: 0.8, gain: 0.045, rate: 1.4 });
+  }
+
   // —— B54 四潮回响（施法音按潮系分流；被拒音统一）——
 
   // 施法起手：charge 0..1 只调音高/时长，不改变音色归属（听感上"蓄得越满越沉"）

@@ -32,6 +32,7 @@ import { BiomeNames } from '../src/world/biomes.js';
 import { TerrainGenerator } from '../src/world/terrain.js';
 import { AetherGenerator } from '../src/world/dimensions/aether.js';
 import { SAVE_IMPORT_ERROR_KEYS } from '../src/core/SaveTransfer.js';
+import { TUTORIAL_TEXT_KEYS } from '../src/core/Tutorial.js';
 import { NetherGenerator } from '../src/world/dimensions/nether.js';
 import { EndGenerator } from '../src/world/dimensions/end.js';
 import { ok, finish } from './harness.mjs';
@@ -78,6 +79,8 @@ addAll(Object.values(CATEGORY_LABEL_KEYS));
 for (const def of WAYMARK_STAGES) { dynamicKeys.add(def.title); dynamicKeys.add(def.hint); }
 // B43：存档导入失败码文案走 t(SAVE_IMPORT_ERROR_KEYS[code]) 动态路径
 addAll(Object.values(SAVE_IMPORT_ERROR_KEYS));
+// B58：教程章节标题/正文/解锁提示走 t(ch.title)/t(line)/t(ch.hint) 动态路径
+addAll(TUTORIAL_TEXT_KEYS);
 
 const master = new Set([...staticKeys, ...dynamicKeys]);
 ok(master.size > 100, 'master key count sane (got ' + master.size + ')');

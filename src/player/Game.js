@@ -93,6 +93,9 @@ import { ItemSVGDefinitions } from '../items/ItemDefs.js';
 import { normalizeExtraContent, serializeExtraContent, NONE_EXTRA_CONTENT } from '../content/ExtraContent.js';
 import { IndustrySystem } from './IndustrySystem.js';
 import { MagicSystem } from './MagicSystem.js';
+import { ProgressSystem } from './ProgressSystem.js'; // B58：教程与成就进度域
+import { GuideScreen } from '../ui/GuideScreen.js';   // B58：手册（教程/成就）
+import { NoticeBanner } from '../ui/NoticeBanner.js'; // B58：右上角解锁横幅
 
 // B51：世界清单解析——未知 schema 必须由上游（normalizeSaveData / 服务器）拒绝；
 // 走到这里说明上游漏了，一律告警并回落双关（不允许静默通过）。
@@ -167,6 +170,9 @@ export class Game {
     this._waymarkNavCache = null; // 下一座航路查询缓存（随世界重建清空）
     this.industry = null;         // B51 R3 潮工（工业）域（新建型：start 创建 / _disposeWorld 释放）
     this.magic = null;            // B51 R4 四潮回响（魔法）域（新建型：start 创建 / _disposeWorld 释放）
+    this.progress = null;         // B58 教程与成就进度（新建型：start 创建 / _disposeWorld 释放）
+    this.noticeBanner = null;     // B58 解锁横幅（新建型：挂 body，_disposeWorld 移除）
+    this.guideScreen = null;      // B58 手册界面（新建型：_disposeWorld 摘 DOM 与监听器）
     this.ruins = null;            // 可动手解开的遗迹（新建型：start 创建 / _disposeWorld 释放）
     this._ruinPuzzles = new Map(); // 当前登记的机关定义（key -> puzzle；开门与游记要用）
     this._ruinScanAt = 0;         // 目标机关集扫描节流时间戳（performance.now）
@@ -278,6 +284,7 @@ export class Game {
       (this.beaconScreen && this.beaconScreen.visible) ||
       (this.steleScreen && this.steleScreen.visible) ||
       (this.journalScreen && this.journalScreen.visible) ||
+      (this.guideScreen && this.guideScreen.visible) ||
       (this.waymarkScreen && this.waymarkScreen.visible) ||
       (this.raceScreen && this.raceScreen.visible) ||
       (this.playerListScreen && this.playerListScreen.visible));
@@ -430,6 +437,10 @@ export class Game {
     if (this.tnt) { this.tnt.dispose(); this.tnt = null; }
     if (this.industry) { this.industry.dispose(); this.industry = null; } // B51 R3：工业域无外部资源，清缓存即可
     if (this.magic) { this.magic.dispose(); this.magic = null; }         // B51 R4：魔法域摘弹道 mesh + 隐藏回响 HUD
+    // B58 教程/成就：横幅与手册摘 DOM，进度随世界清空（换维由 _composeSwitchLoadData 透传）
+    if (this.noticeBanner) { this.noticeBanner.dispose(); this.noticeBanner = null; }
+    if (this.guideScreen) { this.guideScreen.dispose(); this.guideScreen = null; }
+    this.progress = null;
     if (this.physics) this.physics.world = null;
     this.world = null;
   }
@@ -761,6 +772,11 @@ export class Game {
     this.commandPanel = new CommandPanel(this);
     this.bossBar = new BossBar(); // 末影龙血条（新建型：_disposeWorld 移除）
     this.portalOverlay = new PortalOverlay(); // 传送门屏幕特效（新建型：纯表现层）
+    // B58 教程与成就：进度域 + 横幅 + 手册界面（新建型；存档缺 progress 字段 = 空进度）
+    this.progress = new ProgressSystem(this);
+    this.progress.reset(loadData ? loadData.progress : null);
+    this.noticeBanner = new NoticeBanner();
+    this.guideScreen = new GuideScreen(this);
 
     // 联机模式初始化：host 端跑怪物自然生成（事件同步）、绑定方块同步钩子、注册网络回调、创建聊天框
     if (this.networkMode && this.net) {
@@ -811,6 +827,8 @@ export class Game {
     this.controls.enabled = true;
     this.infoBar.show();
     this.lastTime = performance.now();
+    // B58：静默结算开局章节（基础操作 + 已启用的额外内容引导），新档首次提示按 H 查看
+    if (this.progress) this.progress.begin();
     this.loop();
     // 末地开局生成末影龙（未击败时；联机由 host 生成广播）
     this._ensureDragon();
@@ -937,6 +955,17 @@ export class Game {
         if (this._anyInputBlockingUI()) return;
         this.blueprintScreen?.show();
       }
+      // H 键：手册（教程章节 / 成就，B58）。互斥规则与 N/B/G 同款；再按 H 合上。
+      if (e.code === 'KeyH') {
+        if (!this.running || this.spectating || (this.deathScreen && this.deathScreen.visible)) return;
+        if (this.pauseMenu && this.pauseMenu.visible) return;
+        if (this.chatBox && this.chatBox.input) return;
+        if (this.commandPanel && this.commandPanel.visible) return;
+        if (!this.guideScreen) return;
+        if (this.guideScreen.visible) { this.guideScreen.hide(); return; }
+        if (this._anyInputBlockingUI()) return;
+        this.guideScreen.show();
+      }
       // G 键：御风赛道（建赛道 / 开始 / 编辑 / 删除 / 看成绩）。互斥规则与 N 键同款.
       if (e.code === 'KeyG') {
         if (!this.running || this.spectating || (this.deathScreen && this.deathScreen.visible)) return;
@@ -1054,6 +1083,11 @@ export class Game {
           this.journalScreen.hide();
           return;
         }
+        // B58 手册：ESC 合上
+        if (this.guideScreen && this.guideScreen.visible) {
+          this.guideScreen.hide();
+          return;
+        }
         if (this.pauseMenu && this.pauseMenu.visible) {
           this.pauseMenu.hide();
         } else if (!this.controls.locked) {
@@ -1076,6 +1110,8 @@ export class Game {
       if (this._bowCharging) this._cancelBowCharge(); // 暂停/死亡：蓄力作废（防恢复后误射）
       if (this.magic) this.magic.cancelCharge();      // B54 R2：法术蓄力同理
     }
+    // B58：解锁横幅按真实时间播完（暂停时也继续，避免解锁提示卡在半截）
+    if (this.noticeBanner) this.noticeBanner.update(dt);
     this.renderer.render();
     // B49：F3 调试屏在 render 之后刷新——渲染统计取的是刚刚这一帧的累计值
     if (this.debugScreen && this.debugScreen.visible) this.debugScreen.update(this, now);
@@ -1933,6 +1969,8 @@ export class Game {
     
     // 四界游记：按节流推进揭图与结构发现（位置取本帧物理结算后的最终坐标）
     this._updateJournal();
+    // B58：教程/成就进度——维度到访与世界标记轮询（事件驱动的计数走各自的成功路径）
+    if (this.progress) this.progress.update(dt);
     // 可动手解开的遗迹：目标机关集按节流重建 + 判定轮询（节流在 Ruins 内部，0.25s 才读一次世界）
     this._updateRuins();
     // 局部潮候：阶段推导（纯函数）+ 预兆提示 + 粒子表现 + 观测累计
@@ -3105,6 +3143,7 @@ export class Game {
       ruins: this.ruins ? this.ruins.serialize() : null, // 遗迹账本与领取记录跨维透传（换维重建不丢）
       races: this.races ? this.races.serialize() : null, // 御风赛道与成绩跨维透传（换维重建不丢；进行中的尝试按规则取消）
       blueprints: this.blueprints ? this.blueprints.serializePersonal() : [],
+      progress: this.progress ? this.progress.serialize() : null, // B58：教程/成就进度跨维透传（换维重建不丢）
       sky: { time: this.sky ? this.sky.time : 0.35 }
     };
   }

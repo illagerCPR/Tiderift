@@ -166,6 +166,7 @@ export class TradeScreen {
       // 背包满：放不下的部分掉在地上（不凭空消失）
       this.game.mobManager.spawnDrop(this.mob.position.clone(), trade.get.name, remain);
     }
+    if (this.game.progress) this.game.progress.onTrade(); // B58：教程/成就统计（交易成立才算一次）
     this.game.hotbar.update();
     this.render(); // 重新评估各按钮可用性
   }

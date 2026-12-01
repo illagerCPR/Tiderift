@@ -650,6 +650,8 @@ export class InventoryScreen {
         this.setCursorItem(result.name, result.count);
       }
       
+      // B58：教程/成就统计——取走合成结果即算一次（含工作台 3×3 与背包 2×2）
+      if (this.game && this.game.progress) this.game.progress.onCraft(result.name, result.count);
       // 消耗合成网格中每个槽位一个物品
       for (let i = 0; i < this.craftGrid.length; i++) {
         if (this.craftGrid[i]) {

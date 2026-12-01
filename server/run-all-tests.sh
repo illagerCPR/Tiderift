@@ -114,6 +114,7 @@ PURE_NODE_SUITES=(
     extra-matrix                # B56 R3 四组合世界规则矩阵（纯 node：四种清单各自的创建/读取/导入导出/屏幕与配方可见性/门控真值表/换维透传/无串扰）
     build56-perf                # B56 R4 性能与资源收尾（纯 node：全关零常驻/满预算 512 方块的 tick 与拓扑预算/过载线性扫描/弹体与粒子池上限/dispose 释放）
     build57-polish               # B57 打磨批次（纯 node：创造栏固定高度/HUD 回响与翅翼去重叠/怪物 1 格台阶与 2 格挡墙绕行/GitLab Pages 流水线形状与本地环境禁词/全景额外内容单机位）
+    build58-tutorial             # B58 R1 教程系统（纯 node：章节表与文本键/条件 DSL 真值表/渐进解锁与一次性/额外内容闸口/进度净化/横幅队列/存档与导入/世界观禁用词/接线绊线/ProgressSystem stub 行为）
 )
 
 for t in "${PURE_NODE_SUITES[@]}"; do

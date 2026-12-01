@@ -192,6 +192,7 @@ export class InteractionController {
         if (def.name === 'gale_block') g._clearGaleColumn(hit.block.x, hit.block.y, hit.block.z); // 批次 B：拆风阵块清气流柱
         g._removeShapedPartner(def, hit.block.x, hit.block.y, hit.block.z); // B27 门/床：创造瞬破同样连动另一半
         g.world.setBlock(hit.block.x, hit.block.y, hit.block.z, 0);
+        g.progress?.onBlockBroken(def); // B58：教程/成就统计（创造瞬破同样算一次）
         removeConnectedPortals(g.world, hit.block.x, hit.block.y, hit.block.z);
         if (g.redstone) g.redstone.onBlockChange(hit.block.x, hit.block.y, hit.block.z);
         g.controls.mouseLeft = false;
@@ -234,6 +235,7 @@ export class InteractionController {
           if (def.name === 'gale_block') g._clearGaleColumn(hit.block.x, hit.block.y, hit.block.z); // 批次 B：拆风阵块清气流柱
           g._removeShapedPartner(def, hit.block.x, hit.block.y, hit.block.z); // B27 门/床：破坏任一半连动另一半
           g.world.setBlock(hit.block.x, hit.block.y, hit.block.z, 0);
+          g.progress?.onBlockBroken(def); // B58：教程/成就统计（只在真正挖穿时记一次）
           removeConnectedPortals(g.world, hit.block.x, hit.block.y, hit.block.z);
           if (g.redstone) g.redstone.onBlockChange(hit.block.x, hit.block.y, hit.block.z);
           g.breakingProgress = 0;
@@ -606,6 +608,7 @@ export class InteractionController {
             ? (facingId(blockDef.facingBase, placeFacing) || blockDef.id)
             : blockDef.id;
           g.world.setBlock(placeX, placeY, placeZ, placedId);
+          g.progress?.onBlockPlaced(blockDef); // B58：潮工机器放置统计（其它方块内部只做判定）
           audio.blockPlace(blockDef);
           if (g.redstone) g.redstone.onBlockChange(placeX, placeY, placeZ);
           g._trySummonIronGolem(placeX, placeY, placeZ); // Idea-2E：铁傀儡召唤检测（南瓜/铁块完成 T 型）
