@@ -62,6 +62,7 @@ PURE_NODE_SUITES=(
     build48-bed-door           # B48 村庄双格床 + 开门可通行（纯 node：床头尾配对/开门 passable 窗口≥0.38/关门挡人/小台阶不受自动跳跃开关）
     build48-tnt                # B48 TNT 激活·引信·爆炸（纯 node：尾部追加 223/衰减与免疫/4s 帧率无关/连锁错峰/红石只点燃/玩家与怪物击退/接线）
     build49-debug-hand          # B49 F3 调试屏 + 手持物品隐藏手臂（纯 node：朝向/区块/时钟/帧率计/行组装/真类手臂显隐/接线绊线）
+    build59-lighting-model      # B59 R1 光照内核（纯 node：亮度曲线端点与单调/LUT 量化/粒子与 GPU 同源 evaluate/档位能力表/接线绊线）
     end-dragon                 # 末影龙 Boss 回归（纯 node：类型注册/柱顶水晶/DragonAI 状态机/击败链路/末地门控）
     end-gateway                # 龙败奖励链回归（纯 node：折跃门注册/选址/建门/角度配对/返程喷泉门/幂等门控）
     end-city                   # 末地城结构回归（纯 node：方块/潜影贝注册/选址漏斗/落地/箱子三向/loot 保底/确定性）

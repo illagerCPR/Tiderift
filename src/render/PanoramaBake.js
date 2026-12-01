@@ -364,6 +364,7 @@ export async function bakePanorama(rendererWrapper) {
     if (sky.sun) sky.sun.material.color.setScalar(1.25);
     if (sky.sunGlow) sky.sunGlow.visible = false;
     VoxelLightUniforms.uCloudShadow.value = 0;    // 云已隐藏（播放器动态叠加），云影关闭
+    VoxelLightUniforms.uLightMode.value = 1;      // B59 R1：与游戏内完整档同一套光模烘焙
     // 预热一帧：首次 shadow pass 建 map，之后 uShadowOn 生效、正式面全带影子
     sunShadow.update(center, 5);
     postfx.render(scene, camera);

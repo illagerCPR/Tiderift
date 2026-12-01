@@ -13,7 +13,12 @@
 //   顶面反射项升级为真场景倒影采样（uReflOn=0 时自动回退上述天空色路径）
 // 全部效果由 uniform 开关（uCloudShadow/uWaterFx/uReflOn），着色器编译一次，切换设置零重建；
 // 关闭档 uniform 归零，画面与旧管线逐字节一致。
+//
+// B59 光照重构（R1 光照内核）：完整档改走 Lightmap LUT（uLightMode = 1）——
+// 天光/方块光级别先查 16×16 曲线贴图再做 max，暗部层次与受光面对比来自曲线本身；
+// 关闭/基础档 uLightMode = 0 走原来的线性表达式（同一份 shader 里的 else 分支，逐字节不变）。
 import * as THREE from 'three';
+import { skyLutTexture, blockLutTexture } from './light/Lightmap.js';
 
 // 光照增强档位状态（供材质构造期读取；切档由 applySettings/Game.update 同步既有材质）
 export const GfxState = {
@@ -37,6 +42,10 @@ export const VoxelLightUniforms = {  uDayLight: { value: 1.0 },                 
   uSunTint: { value: new THREE.Color(1, 1, 1) },    // 天光染色（晨昏偏暖/夜晚偏冷）
   uMinLight: { value: 0.035 },                      // 最低环境亮度（纯黑洞穴留一点轮廓）
   uTorchTint: { value: new THREE.Color(1.0, 0.82, 0.58) }, // 方块光暖色
+  // ---- B59 R1 光照内核（仅完整档 uLightMode=1 生效；关闭/基础档恒 0）----
+  uLightMode: { value: 0 },                                // 0 = 旧线性管线，1 = LUT 曲线光模
+  uSkyLut: { value: skyLutTexture },                       // 天光曲线 LUT（16×16，模块加载时烘焙）
+  uBlockLut: { value: blockLutTexture },                   // 方块光曲线 LUT
   // ---- 光照视觉增强（关闭档全部无效，保持现状画面） ----
   uTime: { value: 0 },                                     // 秒（暂停即冻结，波纹静止）
   uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.2) },    // 指向太阳（归一化，Sky.sunLight.position）
@@ -70,7 +79,10 @@ const FRAG_HEADER = [
   'uniform sampler2D uCloudTex;',
   'uniform float uCloudsY;',
   'uniform float uCloudShadow;',
-  'uniform float uWaterFx;'
+  'uniform float uWaterFx;',
+  'uniform float uLightMode;',
+  'uniform sampler2D uSkyLut;',
+  'uniform sampler2D uBlockLut;'
 ].join('\n');
 
 // 云影：云格下天空光乘 0.72（与云纹理 alpha 阈值 0.60 对应，块状边界与可见云对齐）
@@ -83,13 +95,36 @@ const CLOUD_SHADOW_GLSL = [
   '}'
 ].join('\n');
 
+// B59 R1 光模：级别 → 亮度曲线查表。级别是顶点插值出的 0..1 分数，坐标对齐纹素中心
+// （0/15..15/15 精确命中），中间值由 LinearFilter 插值 → 无需重建网格即得非线性响应。
+const LUT_SAMPLE_GLSL = [
+  'float lutLevel(sampler2D lut, float level) {',
+  '  float u = (clamp(level, 0.0, 1.0) * 15.0 + 0.5) / 16.0;',
+  '  return texture2D(lut, vec2(u, 0.5)).r;',
+  '}'
+].join('\n');
+
+// 天光/方块光两项（solid/water 共用）：完整档查曲线 LUT，其余档走旧线性式
+const SKY_TORCH_TERMS_GLSL = [
+  '  vec3 skyC;',
+  '  vec3 torchC;',
+  '  if (uLightMode > 0.5) {',
+  '    skyC = uSunTint * (lutLevel(uSkyLut, vVoxelLight.x) * uDayLight);',
+  '    torchC = uTorchTint * lutLevel(uBlockLut, vVoxelLight.y);',
+  '  } else {',
+  '    skyC = uSunTint * (vVoxelLight.x * uDayLight);',
+  '    torchC = uTorchTint * vVoxelLight.y;',
+  '  }',
+  '  skyC *= cloudShadowFactor();'
+].join('\n');
+
 // 体素光调制（solid/water 共用基础路径）
+// B59 R1：级别 → 亮度的非线性曲线走 LUT（lutLevel），曲线参数集中在 LightingModel.js；
+// uLightMode = 0 的 else 分支逐字保留旧表达式（关闭/基础档画面不变）。
 const VOXEL_LIGHT_GLSL = [
   '#include <color_fragment>',
   '{',
-  '  vec3 skyC = uSunTint * (vVoxelLight.x * uDayLight);',
-  '  skyC *= cloudShadowFactor();',
-  '  vec3 torchC = uTorchTint * vVoxelLight.y;',
+  SKY_TORCH_TERMS_GLSL,
   '  vec3 lv = max(skyC, torchC);',
   '  lv = uMinLight + (1.0 - uMinLight) * lv;',
   '  diffuseColor.rgb *= lv;',
@@ -111,6 +146,10 @@ function injectCommonUniforms(shader) {  shader.uniforms.uDayLight = VoxelLightU
   shader.uniforms.uCloudsY = VoxelLightUniforms.uCloudsY;
   shader.uniforms.uCloudShadow = VoxelLightUniforms.uCloudShadow;
   shader.uniforms.uWaterFx = VoxelLightUniforms.uWaterFx;
+  // B59 R1 光模：曲线 LUT 与模式开关（sampler 在声明后即需绑定，恒指两张 LUT）
+  shader.uniforms.uLightMode = VoxelLightUniforms.uLightMode;
+  shader.uniforms.uSkyLut = VoxelLightUniforms.uSkyLut;
+  shader.uniforms.uBlockLut = VoxelLightUniforms.uBlockLut;
   shader.uniforms.uReflOn = VoxelLightUniforms.uReflOn;
   shader.uniforms.uReflMap = VoxelLightUniforms.uReflMap;
   shader.uniforms.uTexMatrix = VoxelLightUniforms.uTexMatrix;
@@ -131,12 +170,10 @@ function injectCommonUniforms(shader) {  shader.uniforms.uDayLight = VoxelLightU
 const VOXEL_LIGHT_SOLID_GLSL = [
   '#include <color_fragment>',
   '{',
-  '  vec3 skyC = uSunTint * (vVoxelLight.x * uDayLight);',
-  '  skyC *= cloudShadowFactor();',
+  SKY_TORCH_TERMS_GLSL,
   '  float sunVis = smoothstep(0.0, 0.08, normalize(uSunDir).y) * uShadowOn;',
   '  float ndl = max(dot(normalize(vNrmW), normalize(uSunDir)), 0.0);',
   '  skyC *= 1.0 - 0.40 * sunVis * (1.0 - ndl);',
-  '  vec3 torchC = uTorchTint * vVoxelLight.y;',
   '  vec3 lv = max(skyC, torchC);',
   '  lv = uMinLight + (1.0 - uMinLight) * lv;',
   '  #ifdef USE_SHADOWMAP',
@@ -182,7 +219,7 @@ export function applyVoxelLight(material) {
       ].join('\n'))
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n#include <shadowmap_vertex>');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + FRAG_HEADER + '\nvarying vec4 vUvTile;\nuniform vec2 uAtlasSpan;\nvarying vec3 vNrmW;\n' + CLOUD_SHADOW_GLSL + '\nuniform float uShadowOn;\nuniform float uShadowStrength;\n#include <packing>\nuniform bool receiveShadow;\n#include <shadowmap_pars_fragment>')
+      .replace('#include <common>', '#include <common>\n' + FRAG_HEADER + '\nvarying vec4 vUvTile;\nuniform vec2 uAtlasSpan;\nvarying vec3 vNrmW;\n' + CLOUD_SHADOW_GLSL + '\n' + LUT_SAMPLE_GLSL + '\nuniform float uShadowOn;\nuniform float uShadowStrength;\n#include <packing>\nuniform bool receiveShadow;\n#include <shadowmap_pars_fragment>')
       .replace('#include <map_fragment>', ATLAS_TILED_MAP_GLSL)
       .replace('#include <color_fragment>', VOXEL_LIGHT_SOLID_GLSL);
   };
@@ -212,7 +249,7 @@ export function applyVoxelLightWater(material) {
         'vReflUv = uTexMatrix * vec4(vWorldPos, 1.0);'
       ].join('\n'));
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + FRAG_HEADER + '\nvarying vec3 vNrmW;\nuniform sampler2D uReflMap;\nuniform float uReflOn;\nvarying vec4 vReflUv;\n' + CLOUD_SHADOW_GLSL)
+      .replace('#include <common>', '#include <common>\n' + FRAG_HEADER + '\nvarying vec3 vNrmW;\nuniform sampler2D uReflMap;\nuniform float uReflOn;\nvarying vec4 vReflUv;\n' + CLOUD_SHADOW_GLSL + '\n' + LUT_SAMPLE_GLSL)
       .replace('#include <color_fragment>', VOXEL_LIGHT_GLSL)
       .replace('#include <opaque_fragment>', [
         '#include <opaque_fragment>',

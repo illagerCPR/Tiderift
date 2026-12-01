@@ -4,8 +4,12 @@
 // 对象池 swap-with-last 压缩，无逐帧分配。densityScale 供视频设置调节发射量。
 import * as THREE from 'three';
 import { VoxelLightUniforms } from './VoxelLight.js';
+import { evaluate } from './light/LightingModel.js';
 
 const TILE = 16; // 图集 cell 尺寸（TEX_SIZE）
+
+// B59 R1：光模通道复用输出（CPU 采样点逐帧调用，避免分配）
+const _lightOut = { r: 0, g: 0, b: 0 };
 
 // 火焰色板：亮黄核心 → 橙 → 暗红（按寿命插值）
 const FIRE_A = [1.0, 0.92, 0.35];
@@ -83,8 +87,19 @@ export class ParticleSystem {
     const sky = world.getSkyLight(Math.floor(x), Math.floor(y), Math.floor(z)) / 15;
     const blk = world.getBlockLightAt(Math.floor(x), Math.floor(y), Math.floor(z)) / 15;
     const u = VoxelLightUniforms;
+    const m = u.uMinLight.value;
+    // B59 R1：完整档与地形共用同一条亮度曲线（evaluate 是片元 MODEL 分支的 JS 镜像）
+    if (u.uLightMode.value > 0.5) {
+      evaluate(sky, blk, {
+        dayLight: u.uDayLight.value,
+        sunTint: u.uSunTint.value,
+        blockTint: u.uTorchTint.value,
+        minLight: m
+      }, _lightOut);
+      return Math.max(_lightOut.r, Math.max(_lightOut.g, _lightOut.b)) * 1.15;
+    }
     const day = u.uDayLight.value;
-    const t = u.uSunTint.value, tor = u.uTorchTint.value, m = u.uMinLight.value;
+    const t = u.uSunTint.value, tor = u.uTorchTint.value;
     const sr = Math.max(t.r * sky * day, tor.r * blk);
     const sg = Math.max(t.g * sky * day, tor.g * blk);
     const sb = Math.max(t.b * sky * day, tor.b * blk);

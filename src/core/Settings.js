@@ -3,6 +3,7 @@
 // 平滑光照/AO 改动由调用方负责 world.markAllDirty()（见 VideoSettings 面板）。
 import { RenderQuality } from '../render/ChunkMesh.js';
 import { VoxelLightUniforms } from '../render/VoxelLight.js';
+import { gfxCapabilities } from '../render/light/LightingModel.js';
 import { audio } from '../audio/AudioEngine.js';
 import { LOCALES } from '../i18n/index.js';
 
@@ -115,10 +116,12 @@ export function applySettings(game) {
   const ds = PARTICLE_SCALE[s.particles] ?? 1;
   if (game.particles) game.particles.densityScale = ds;
   if (game.fireParticles) game.fireParticles.densityScale = ds;
-  // 光照增强（L1：水面反射 + 云影，uniform 开关零重建；L2：完整档后处理链在 Renderer 内接线）
-  const gfxOn = s.gfx === 'basic' || s.gfx === 'full';
-  VoxelLightUniforms.uWaterFx.value = gfxOn ? 1 : 0;
-  VoxelLightUniforms.uCloudShadow.value = gfxOn ? 1 : 0; // Game.update 每帧再与维度云显隐相与
+  // 光照增强档位能力表（B59 R1 收口：门控真相在 LightingModel.GFX_TIERS，不再散落硬编码）
+  const caps = gfxCapabilities(s.gfx);
+  VoxelLightUniforms.uWaterFx.value = caps.waterFx ? 1 : 0;
+  VoxelLightUniforms.uCloudShadow.value = caps.cloudShadow ? 1 : 0; // Game.update 每帧再与维度云显隐相与
+  // B59 R1：完整档走 LUT 曲线光模（关闭/基础档保持旧线性管线，画面不变）
+  VoxelLightUniforms.uLightMode.value = caps.lightmap ? 1 : 0;
   // 音频（惰性引擎：ctx 未解锁时只记状态，unlock 后生效）
   audio.setEnabled(s.sound);
   audio.setVolume(s.volume / 100);
