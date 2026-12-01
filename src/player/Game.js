@@ -1113,7 +1113,7 @@ export class Game {
     }
     // B58：解锁横幅按真实时间播完（暂停时也继续，避免解锁提示卡在半截）
     if (this.noticeBanner) this.noticeBanner.update(dt);
-    this.renderer.render();
+    this.renderer.render(this.world);
     // B49：F3 调试屏在 render 之后刷新——渲染统计取的是刚刚这一帧的累计值
     if (this.debugScreen && this.debugScreen.visible) this.debugScreen.update(this, now);
     requestAnimationFrame(() => this.loop(token));
@@ -1889,8 +1889,12 @@ export class Game {
     // 手工挂载的 lights shadow uniforms；receiveShadow 批量切换仅在实际变化时遍历。
     if (this.renderer.sunShadow) {
       const ss = this.renderer.sunShadow;
+      // B59 R4：夜间也开阴影（方向自动切到月亮）；玩家完全在地下（该格天光 0）时跳过——
+      // 此时影子权重 ∝ 天光本就为 0，shadow pass 纯属白跑
+      const pxy = this.player.position;
+      const skyAt = this.world.getSkyLight(Math.floor(pxy.x), Math.floor(pxy.y + 0.5), Math.floor(pxy.z));
       const shadowOn = full && this.settings.gfxShadows !== false
-        && this.sky.sun.visible && this.sky.sunLight.position.y > 0;
+        && this.sky.sun.visible && skyAt > 0;
       ss.enabled = shadowOn;
       ss.update(this.player.position, this.settings.renderDistance);
       ss.setReceive(shadowOn, this.world);

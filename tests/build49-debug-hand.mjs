@@ -242,8 +242,9 @@ const BASE_CTX = {
   ok(gameSrc.includes('this.renderer.resetStats()'), '帧首清零渲染统计');
   const loopBlock = gameSrc.slice(gameSrc.indexOf('  loop = (token = this._loopToken) => {'),
     gameSrc.indexOf('  // 检测眼睛位置是否在水里'));
-  ok(loopBlock.includes('this.renderer.render()') &&
-    loopBlock.indexOf('this.renderer.render()') < loopBlock.indexOf('this.debugScreen.update(this, now)'),
+  // B59 R4：render() 多带一个 world 参数（反射按需门控要用），口径改为"render 在调试屏刷新之前"
+  const renderCall = loopBlock.indexOf('this.renderer.render(');
+  ok(renderCall >= 0 && renderCall < loopBlock.indexOf('this.debugScreen.update(this, now)'),
     '调试屏在 render 之后刷新（读到的是本帧渲染统计）');
   ok(loopBlock.indexOf('this.renderer.resetStats()') < loopBlock.indexOf('if (!this.paused) this.update(dt)'),
     '渲染统计在 update 之前清零（含 update 里的 shadow pass）');

@@ -27,6 +27,13 @@ export class PlanarReflection {
     this._target = new THREE.Vector3();
     this._up = new THREE.Vector3();
     this._plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -WATER_Y);
+    // B59 R4 按需渲染：水面不在视锥内就整段跳渲（此前每帧无条件重渲整个场景）
+    this._frustum = new THREE.Frustum();
+    this._projView = new THREE.Matrix4();
+    this._sphere = new THREE.Sphere();
+    this._visCache = true;
+    this._visFrame = 0;
+    this._skipped = 0;      // 跳渲帧计数（F3/性能口径）
     this._clipPlane = new THREE.Plane();
     this._q4 = new THREE.Vector4();
     this._cp4 = new THREE.Vector4();
@@ -54,9 +61,49 @@ export class PlanarReflection {
     }
   }
 
+  // 水面是否可能进画面：遍历已加载区块的水面 mesh，用包围球做视锥测试。
+  // 每 3 帧算一次（相机角速度低，3 帧内不会"水突然进画面"）；无 world 时视为需要渲染。
+  waterInView(camera, world) {
+    if (!world || !world.chunks) return true;
+    if (this._visFrame > 0) { this._visFrame--; return this._visCache; }
+    this._visFrame = 2;
+    camera.updateMatrixWorld();
+    // 快判：视线明显朝上时水面（世界 y=WATER_Y 平面）在画面之外——
+    // 包围球对"大块水面"过于保守，这条把抬头看天一类的帧直接省掉整趟反射重渲
+    camera.getWorldDirection(this._dir);
+    if (this._dir.y > 0.02 && camera.position.y >= WATER_Y) {
+      this._visCache = false;
+      return false;
+    }
+    this._projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this._frustum.setFromProjectionMatrix(this._projView);
+    let vis = false;
+    // world.chunks 是 Map（不是普通对象）——Object.keys(Map) 恒为空，是"门控永远判无水面"的坑
+    const iter = world.chunks.values ? world.chunks.values() : Object.values(world.chunks);
+    for (const c of iter) {
+      const m = c && c.waterMesh;
+      if (!m) continue;
+      const geo = m.geometry;
+      if (!geo) continue;
+      if (!geo.boundingSphere) geo.computeBoundingSphere();
+      if (!geo.boundingSphere) continue;
+      this._sphere.copy(geo.boundingSphere);
+      if (m.matrixWorld) this._sphere.applyMatrix4(m.matrixWorld);
+      if (this._frustum.intersectsSphere(this._sphere)) { vis = true; break; }
+    }
+    this._visCache = vis;
+    return vis;
+  }
+
   // 每帧在主渲染前调用：更新镜像相机 → 渲反射 RT → 写水面采样 uniforms
-  render(scene, camera) {
+  render(scene, camera, world = null) {
     if (!this.enabled || !scene || !camera) {
+      if (VoxelLightUniforms.uReflOn.value !== 0) VoxelLightUniforms.uReflOn.value = 0;
+      return;
+    }
+    // 按需门控：画面里没有水面就不做这趟全场景重渲（水面片元不存在，采样值无人使用）
+    if (!this.waterInView(camera, world)) {
+      this._skipped++;
       if (VoxelLightUniforms.uReflOn.value !== 0) VoxelLightUniforms.uReflOn.value = 0;
       return;
     }

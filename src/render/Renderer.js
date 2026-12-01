@@ -55,8 +55,9 @@ export class Renderer {
     this.postfx.setEnabled(full);
   }
 
-  render() {
-    this.postfx.render(this.scene, this.camera);
+  // world 供平面反射做"水面是否在视锥内"的按需门控（B59 R4）；缺省 null = 不做门控
+  render(world = null) {
+    this.postfx.render(this.scene, this.camera, world);
   }
 
   // B49：帧首清零渲染统计（Game.loop 调用）。此后本帧所有 pass 的绘制次数/三角面累加，

@@ -251,12 +251,12 @@ export class PostFX {
     if (this.composer) this.composer.setPixelRatio(ratio);
   }
 
-  render(scene, camera) {
+  render(scene, camera, world = null) {
     if (!this.enabled || !this.composer) {
       // 直渲路径（非完整档）不开真反射——uReflOn 归零走天空色回退
       if (this.reflection) {
         this.reflection.enabled = false;
-        this.reflection.render(scene, camera);
+        this.reflection.render(scene, camera, world);
       }
       this.renderer.render(scene, camera);
       return;
@@ -264,7 +264,7 @@ export class PostFX {
     // L4-A 反射 RT 先行（水面材质本帧主渲染时采样）
     if (this.reflection) {
       this.reflection.enabled = this.reflectionEnabled;
-      this.reflection.render(scene, camera);
+      this.reflection.render(scene, camera, world);
     }
     if (this.godRaysPass && this.godRaysPass.enabled && this.sunRT) {
       this.godRaysPass.uniforms.tSun.value = this.sunRT.texture;

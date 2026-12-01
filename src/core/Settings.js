@@ -125,6 +125,8 @@ export function applySettings(game) {
   // B59 R3：渐变天空 + 雾色取地平线 + 高度雾（同样只在完整档，低档画面不变）
   if (game.sky && typeof game.sky.setAtmosphere === 'function') game.sky.setAtmosphere(caps.atmosphere);
   VoxelLightUniforms.uFogHeight.value = caps.atmosphere ? 1 : 0;
+  // B59 R4：PCSS 软阴影（完整档才有阴影贴图，低档恒 0 = 不参与）
+  VoxelLightUniforms.uShadowSoft.value = caps.shadows ? 1 : 0;
   // 音频（惰性引擎：ctx 未解锁时只记状态，unlock 后生效）
   audio.setEnabled(s.sound);
   audio.setVolume(s.volume / 100);

@@ -61,7 +61,13 @@ export class SunShadow {
       return;
     }
     const light = this.light;
-    const dir = this._dir.copy(light.position);   // Sky.update 刚写入的单位太阳方向
+    // B59 R4：白天沿太阳、夜间沿月亮（= -太阳方向）——同一套 shadow 相机与贴图复用，
+    // 夜里长影方向正确（B58 只在 sunLight.position.y > 0 时开，入夜直接没有影子）
+    const dir = this._dir.copy(light.position);
+    const isNight = dir.y < 0;
+    if (isNight) dir.negate();
+    // 影子强度：白天 0.5、月光 0.32（月光影要更淡，否则夜里像被日光直射）
+    ShadowUniforms.uShadowStrength.value = isNight ? 0.32 : 0.5;
     // shadow 相机 = 退距处看玩家；target 做 light-space snap：在垂直太阳方向的平面内
     // 量化到 texel 网格——玩家连续移动时 target 跳格对齐，影子边缘不游移闪烁
     //（批次②：批次①的世界 XZ 量化在太阳斜照时仍有半 texel 误差）。
@@ -115,8 +121,9 @@ export class SunShadow {
     if (this._recvOn === on) return;
     this._recvOn = on;
     if (!world || !world.chunks) return;
-    for (const key of Object.keys(world.chunks)) {
-      const c = world.chunks[key];
+    // world.chunks 是 Map：遍历要用 values()（Object.keys(Map) 恒空 → 批量切换从未生效过的坑）
+    const iter = world.chunks.values ? world.chunks.values() : Object.values(world.chunks);
+    for (const c of iter) {
       if (c && c.mesh) c.mesh.receiveShadow = on;
     }
   }

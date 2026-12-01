@@ -48,6 +48,8 @@ export const VoxelLightUniforms = {  uDayLight: { value: 1.0 },                 
   uBlockLut: { value: blockLutTexture },                   // 方块光曲线 LUT
   // ---- B59 R3 大气（仅完整档 uFogHeight=1 生效）----
   uFogHeight: { value: 0 },                                // 高度雾开关 0/1（低处更浓、高空更透）
+  // ---- B59 R4 阴影质量（仅完整档 uShadowSoft=1 生效）----
+  uShadowSoft: { value: 0 },                               // 1 = PCSS 软阴影（blocker 搜索 + 自适应 PCF）
   // ---- 光照视觉增强（关闭档全部无效，保持现状画面） ----
   uTime: { value: 0 },                                     // 秒（暂停即冻结，波纹静止）
   uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.2) },    // 指向太阳（归一化，Sky.sunLight.position）
@@ -85,7 +87,8 @@ const FRAG_HEADER = [
   'uniform float uLightMode;',
   'uniform sampler2D uSkyLut;',
   'uniform sampler2D uBlockLut;',
-  'uniform float uFogHeight;'
+  'uniform float uFogHeight;',
+  'uniform float uShadowSoft;'
 ].join('\n');
 
 // 云影：云格下天空光乘 0.72（与云纹理 alpha 阈值 0.60 对应，块状边界与可见云对齐）
@@ -134,6 +137,63 @@ const VOXEL_LIGHT_GLSL = [
   '}'
 ].join('\n');
 
+// B59 R4 方向光：完整档太阳与月亮共用一套 N·L（受光面提亮 + 背光面压暗），
+// 不再依赖 uShadowOn——关掉阴影也有立体感；关闭/基础档保留旧式（逐字一致）。
+const DIRECTIONAL_GLSL = [
+  '  vec3 sunD = normalize(uSunDir);',
+  '  vec3 nrmW = normalize(vNrmW);',
+  '  if (uLightMode > 0.5) {',
+  '    float sVis = smoothstep(0.0, 0.08, sunD.y);',
+  '    float mVis = smoothstep(0.0, 0.08, -sunD.y);',
+  '    float ndlS = max(dot(nrmW, sunD), 0.0);',
+  '    float ndlM = max(dot(nrmW, -sunD), 0.0);',
+  '    float sunTerm = sVis * (0.16 * ndlS - 0.42 * (1.0 - ndlS));',
+  '    float moonTerm = mVis * (0.10 * ndlM - 0.26 * (1.0 - ndlM));',
+  '    skyC *= clamp(1.0 + sunTerm + moonTerm, 0.10, 1.45);',
+  '  } else {',
+  '    float sunVis = smoothstep(0.0, 0.08, sunD.y) * uShadowOn;',
+  '    float ndl = max(dot(nrmW, sunD), 0.0);',
+  '    skyC *= 1.0 - 0.40 * sunVis * (1.0 - ndl);',
+  '  }'
+].join('\n');
+
+// B59 R4 PCSS 软阴影：① 8 点 blocker 搜索估平均遮挡深度 → ② 半影随"接收面到遮挡物距离"放大，
+// 用 4×4 PCF 采样。近处接触阴影锐、远处长影边缘软（B58 的固定 3×3 PCF 只有 ~1 texel 宽，
+// 长影边缘是一条硬边）。阴影贴图未就绪/坐标越界一律返回 1（受光）。
+const PCSS_GLSL = [
+  'float pcssShadow(sampler2D shadowMap, vec2 mapSize, float bias, vec4 coord) {',
+  '  vec3 sc = coord.xyz / coord.w;',
+  '  if (sc.x < 0.0 || sc.x > 1.0 || sc.y < 0.0 || sc.y > 1.0 || sc.z > 1.0) return 1.0;',
+  '  sc.z += bias;',
+  '  vec2 texel = 1.0 / mapSize;',
+  // ① blocker 搜索：5 点（中心 + 4 个旋转对角），半径 6 texel。未遮挡的面只付这 5 次采样。
+  '  float blockerSum = 0.0;',
+  '  float blockerCount = 0.0;',
+  '  vec2 base = texel * 6.0;',
+  '  float d0 = unpackRGBAToDepth(texture2D(shadowMap, sc.xy));',
+  '  if (d0 < sc.z - 0.0008) { blockerSum += d0; blockerCount += 1.0; }',
+  '  for (int i = 0; i < 4; i++) {',
+  '    float a = float(i) * 1.5707963 + 0.7853982;',
+  '    vec2 off = vec2(cos(a), sin(a)) * base;',
+  '    float d = unpackRGBAToDepth(texture2D(shadowMap, sc.xy + off));',
+  '    if (d < sc.z - 0.0008) { blockerSum += d; blockerCount += 1.0; }',
+  '  }',
+  '  if (blockerCount < 0.5) return 1.0;',
+  '  float avgBlocker = blockerSum / blockerCount;',
+  // ② 半影随"接收面到遮挡物距离"放大 → 3×3 自适应 PCF（近处接触影锐、远处长影软）
+  '  float penumbra = clamp((sc.z - avgBlocker) * 180.0 + 1.0, 1.0, 6.0);',
+  '  float sum = 0.0;',
+  '  for (int y = 0; y < 3; y++) {',
+  '    for (int x = 0; x < 3; x++) {',
+  '      vec2 o = (vec2(float(x), float(y)) - 1.0) * texel * penumbra * 0.7;',
+  '      float d = unpackRGBAToDepth(texture2D(shadowMap, sc.xy + o));',
+  '      sum += (d < sc.z) ? 0.0 : 1.0;',
+  '    }',
+  '  }',
+  '  return sum / 9.0;',
+  '}'
+].join('\n');
+
 // B59 R3 高度雾：迷雾按碎片高度加权——低处更浓、山巅更透（uFogHeight=0 时逐字等价于
 // three 原生 <fog_fragment>，关闭/基础档画面不变）。基准海平面 58、过渡带 64 格。
 const FOG_HEIGHT_GLSL = [
@@ -171,6 +231,7 @@ function injectCommonUniforms(shader) {  shader.uniforms.uDayLight = VoxelLightU
   shader.uniforms.uSkyLut = VoxelLightUniforms.uSkyLut;
   shader.uniforms.uBlockLut = VoxelLightUniforms.uBlockLut;
   shader.uniforms.uFogHeight = VoxelLightUniforms.uFogHeight;
+  shader.uniforms.uShadowSoft = VoxelLightUniforms.uShadowSoft;
   shader.uniforms.uReflOn = VoxelLightUniforms.uReflOn;
   shader.uniforms.uReflMap = VoxelLightUniforms.uReflMap;
   shader.uniforms.uTexMatrix = VoxelLightUniforms.uTexMatrix;
@@ -192,14 +253,17 @@ const VOXEL_LIGHT_SOLID_GLSL = [
   '#include <color_fragment>',
   '{',
   SKY_TORCH_TERMS_GLSL,
-  '  float sunVis = smoothstep(0.0, 0.08, normalize(uSunDir).y) * uShadowOn;',
-  '  float ndl = max(dot(normalize(vNrmW), normalize(uSunDir)), 0.0);',
-  '  skyC *= 1.0 - 0.40 * sunVis * (1.0 - ndl);',
+  DIRECTIONAL_GLSL,
   '  vec3 lv = max(skyC, torchC);',
   '  lv = uMinLight + (1.0 - uMinLight) * lv;',
   '  #ifdef USE_SHADOWMAP',
   '  if (uShadowOn > 0.5 && receiveShadow && vVoxelLight.x > 0.01) {',
-  '    float sraw = getShadow(directionalShadowMap[ 0 ], directionalLightShadows[ 0 ].shadowMapSize, directionalLightShadows[ 0 ].shadowBias, directionalLightShadows[ 0 ].shadowRadius, vDirectionalShadowCoord[ 0 ]);',
+  '    float sraw;',
+  '    if (uShadowSoft > 0.5) {',
+  '      sraw = pcssShadow(directionalShadowMap[ 0 ], directionalLightShadows[ 0 ].shadowMapSize, directionalLightShadows[ 0 ].shadowBias, vDirectionalShadowCoord[ 0 ]);',
+  '    } else {',
+  '      sraw = getShadow(directionalShadowMap[ 0 ], directionalLightShadows[ 0 ].shadowMapSize, directionalLightShadows[ 0 ].shadowBias, directionalLightShadows[ 0 ].shadowRadius, vDirectionalShadowCoord[ 0 ]);',
+  '    }',
   '    lv *= 1.0 - (1.0 - sraw) * vVoxelLight.x * uShadowStrength;',
   '  }',
   '  #endif',
@@ -240,7 +304,7 @@ export function applyVoxelLight(material) {
       ].join('\n'))
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n#include <shadowmap_vertex>');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + FRAG_HEADER + '\nvarying vec4 vUvTile;\nuniform vec2 uAtlasSpan;\nvarying vec3 vNrmW;\n' + CLOUD_SHADOW_GLSL + '\n' + LUT_SAMPLE_GLSL + '\nuniform float uShadowOn;\nuniform float uShadowStrength;\n#include <packing>\nuniform bool receiveShadow;\n#include <shadowmap_pars_fragment>')
+      .replace('#include <common>', '#include <common>\n' + FRAG_HEADER + '\nvarying vec4 vUvTile;\nuniform vec2 uAtlasSpan;\nvarying vec3 vNrmW;\n' + CLOUD_SHADOW_GLSL + '\n' + LUT_SAMPLE_GLSL + '\nuniform float uShadowOn;\nuniform float uShadowStrength;\n#include <packing>\nuniform bool receiveShadow;\n#include <shadowmap_pars_fragment>\n' + PCSS_GLSL)
       .replace('#include <map_fragment>', ATLAS_TILED_MAP_GLSL)
       .replace('#include <color_fragment>', VOXEL_LIGHT_SOLID_GLSL)
       .replace('#include <fog_fragment>', FOG_HEIGHT_GLSL);
