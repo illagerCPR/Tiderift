@@ -354,8 +354,11 @@ export class InventoryScreen {
 
     // 物品格网（按当前分类或搜索结果）。B57：高度固定（不再 max-height）——
     // 各分类物品数不同时网格高度恒定，页签切换不改变面板高度。
+    // B58：align-content:start 是行距修复的关键——grid 的 align-content 初值 normal 等同 stretch，
+    // 内容不足一屏时会把剩余高度均摊进 auto 行轨道（3 行时行距 104.66px，正确值 46px）。
+    // scrollbar-gutter:stable 让有无滚动条时网格宽度一致，切页签不再横向跳。
     this._creativeGridEl = document.createElement('div');
-    this._creativeGridEl.style.cssText = `display: grid; grid-template-columns: repeat(9, 44px); gap: 2px; height: ${CREATIVE_GRID_H}px; overflow-y: auto; background: #8b8b8b; padding: 4px; box-sizing: border-box;`;
+    this._creativeGridEl.style.cssText = `display: grid; grid-template-columns: repeat(9, 44px); gap: 2px; height: ${CREATIVE_GRID_H}px; overflow-y: auto; background: #8b8b8b; padding: 4px; box-sizing: border-box; align-content: start; scrollbar-gutter: stable;`;
     this.panel.appendChild(this._creativeGridEl);
     this._renderCreativeGrid();
 
