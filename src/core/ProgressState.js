@@ -54,9 +54,11 @@ function sanitizeIdList(raw, valid) {
   if (!Array.isArray(raw)) return out;
   for (const id of raw) {
     if (typeof id !== 'string') continue;
-    if (valid && !valid.has(id)) continue;
-    if (out.indexOf(id) >= 0) continue;
-    out.push(id);
+    const s = safeName(id);
+    if (!s) continue; // 原型键/超长/空白 id 一律丢弃
+    if (valid && !valid.has(s)) continue;
+    if (out.indexOf(s) >= 0) continue;
+    out.push(s);
   }
   return out;
 }

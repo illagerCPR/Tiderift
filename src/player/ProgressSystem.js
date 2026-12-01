@@ -10,6 +10,7 @@ import {
   bumpCounter, bumpMap, markDim, markFlag, addUnlock, collectIds,
 } from '../core/ProgressState.js';
 import { TUTORIAL_CHAPTERS, evaluateChapters } from '../core/Tutorial.js';
+import { ACHIEVEMENTS, evaluateAchievements } from '../core/Achievements.js';
 
 const POLL_INTERVAL = 0.5; // 秒：维度/世界标记轮询节流（事件驱动的计数器不走这里）
 
@@ -25,7 +26,7 @@ export class ProgressSystem {
   reset(raw) {
     this.state = normalizeProgress(raw, {
       tutorial: collectIds(TUTORIAL_CHAPTERS),
-      achievements: new Set(), // Build 58 R2 起换成成就定义表 id 集合
+      achievements: collectIds(ACHIEVEMENTS),
     });
     this._started = false;
     this._pollAt = 0;
@@ -121,7 +122,7 @@ export class ProgressSystem {
     this._evaluate(false);
   }
 
-  // ── 结算：章节（Build 58 R2 追加成就）──
+  // ── 结算：章节 + 成就（同一次快照求值，顺序固定）──
   _evaluate(silent) {
     const g = this.game;
     const world = g.world;
@@ -129,13 +130,22 @@ export class ProgressSystem {
     const snap = this.snapshot();
     const extras = world.extraContent;
 
+    let changed = false;
     const chapters = evaluateChapters(TUTORIAL_CHAPTERS, snap, this.state.tutorial, extras);
     for (const ch of chapters) {
       if (!addUnlock(this.state, 'tutorial', ch.id)) continue;
+      changed = true;
       if (!silent) this._emitChapter(ch);
     }
 
-    if (chapters.length && g.guideScreen) g.guideScreen.refreshIfVisible();
+    const achievements = evaluateAchievements(ACHIEVEMENTS, snap, this.state.achievements, extras);
+    for (const a of achievements) {
+      if (!addUnlock(this.state, 'achievements', a.id)) continue;
+      changed = true;
+      if (!silent) this._emitAchievement(a);
+    }
+
+    if (changed && g.guideScreen) g.guideScreen.refreshIfVisible();
   }
 
   // 章节解锁提示：标题 + 「按 H 查看」（不带世界观解读，只有操作指引）
@@ -145,5 +155,19 @@ export class ProgressSystem {
       g.noticeBanner.push({ kind: 'tutorial', kindText: t('章节解锁'), title: t(chapter.title), text: t('按 H 查看') });
     }
     audio.chapterUnlocked();
+  }
+
+  // 成就达成提示：名称 + 说明，金色横幅 + 成就音（一次性，同帧多条排队）
+  _emitAchievement(achievement) {
+    const g = this.game;
+    if (g.noticeBanner) {
+      g.noticeBanner.push({
+        kind: 'achievement',
+        kindText: t('成就达成'),
+        title: t(achievement.name),
+        text: t(achievement.desc),
+      });
+    }
+    audio.achievement();
   }
 }

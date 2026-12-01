@@ -239,6 +239,7 @@ export class IndustrySystem {
         }
       }
       if (g.hotbar) g.hotbar.update();
+      if (g.progress) g.progress.onMachineInteract(); // B58：成就统计（投料/取料成功一次）
     }
     if (g.hud && text) {
       // 回执文案：成功时带上数量（不新增占位符键，拼接在译文之后，语言无关）

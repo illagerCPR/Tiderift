@@ -332,6 +332,8 @@ export class FurnaceScreen {
       }
       out.count -= take;
       if (out.count <= 0) this.st.output = null;
+      // B58：取走烧炼产物 = 一次「烧炼产出」（成就/教程统计；只认真正取走的那个物品名）
+      if (this.game.progress) this.game.progress.onSmelt(out.name, take);
       this._changed = true;
       this.updateCursorEl();
       this.bindSlots();

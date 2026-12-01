@@ -33,6 +33,7 @@ import { TerrainGenerator } from '../src/world/terrain.js';
 import { AetherGenerator } from '../src/world/dimensions/aether.js';
 import { SAVE_IMPORT_ERROR_KEYS } from '../src/core/SaveTransfer.js';
 import { TUTORIAL_TEXT_KEYS } from '../src/core/Tutorial.js';
+import { ACHIEVEMENT_TEXT_KEYS } from '../src/core/Achievements.js';
 import { NetherGenerator } from '../src/world/dimensions/nether.js';
 import { EndGenerator } from '../src/world/dimensions/end.js';
 import { ok, finish } from './harness.mjs';
@@ -81,6 +82,8 @@ for (const def of WAYMARK_STAGES) { dynamicKeys.add(def.title); dynamicKeys.add(
 addAll(Object.values(SAVE_IMPORT_ERROR_KEYS));
 // B58：教程章节标题/正文/解锁提示走 t(ch.title)/t(line)/t(ch.hint) 动态路径
 addAll(TUTORIAL_TEXT_KEYS);
+// B58：成就名称/说明走 t(a.name)/t(a.desc) 动态路径
+addAll(ACHIEVEMENT_TEXT_KEYS);
 
 const master = new Set([...staticKeys, ...dynamicKeys]);
 ok(master.size > 100, 'master key count sane (got ' + master.size + ')');

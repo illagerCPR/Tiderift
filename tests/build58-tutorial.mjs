@@ -301,9 +301,12 @@ const src = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
     JSON.stringify(notices));
   const before = notices.length;
   sys.onBlockBroken({ name: 'oak_log' });
-  assert('⑩ 砍原木解锁木材章并弹横幅', sys.state.tutorial.includes('wood') && notices.length === before + 1);
-  assert('⑩ 横幅文案是章节标题 + 「按 H 查看」', notices[notices.length - 1].kind === 'tutorial'
-    && notices[notices.length - 1].kindText === '章节解锁');
+  const added = notices.slice(before);
+  const chapterNotice = added.find(n => n.kind === 'tutorial' && n.title === '木材与工作台');
+  assert('⑩ 砍原木解锁木材章并弹横幅', sys.state.tutorial.includes('wood') && !!chapterNotice, JSON.stringify(added));
+  assert('⑩ 横幅文案是章节标题 + 「按 H 查看」', chapterNotice.kindText === '章节解锁' && chapterNotice.text === '按 H 查看');
+  assert('⑩ 同一次砍树也能带出成就横幅（成就与章节互不吞并）',
+    added.some(n => n.kind === 'achievement'), JSON.stringify(added.map(n => n.kind)));
   assert('⑩ 统计了原木与方块数', sys.state.stats.logsBroken === 1 && sys.state.stats.blocksBroken === 1
     && sys.state.stats.mined.oak_log === 1);
   assert('⑩ 非原木方块不计数原木', (sys.onBlockBroken({ name: 'stone' }), sys.state.stats.logsBroken === 1));

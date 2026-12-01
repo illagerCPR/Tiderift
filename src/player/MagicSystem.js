@@ -213,6 +213,7 @@ export class MagicSystem {
     this._lastSpendAt = Date.now();
     audio.spellCast(spellId, charge);
     this._pushHud(); // 施放当帧就把回响与冷却画对（否则最多晚 0.1s）
+    if (g.progress) g.progress.onSpellCast(spellId); // B58：成就统计（只在真正放出来时记一次）
     return true;
   }
 
@@ -625,6 +626,7 @@ export class MagicSystem {
     this._lastSpendAt = Date.now();
     audio.spellCast(OVERLOAD_SPELL_ID, 0);
     this._impactFx(target.x + 0.5, target.y + 0.5, target.z + 0.5);
+    if (g.progress) g.progress.onSpellCast(OVERLOAD_SPELL_ID); // B58：成就统计（双开联动）
     if (g.hud) {
       g.hud.showToast(t('风压超载：这条轴 ×{rate}，{n} 秒', { rate: spec.rate, n: spec.duration }));
     }
@@ -644,6 +646,7 @@ export class MagicSystem {
     p.xp = 0;
     p.echo = clampEcho(p.echo + res.gain, p.echoMax);
     g.hud && g.hud.showToast(t('调谐完成：回响 +{n}', { n: res.gain }));
+    if (g.progress) g.progress.onEchoTuned(); // B58：成就统计（调谐成功一次）
     return true;
   }
 

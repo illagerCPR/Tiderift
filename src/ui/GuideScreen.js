@@ -6,6 +6,7 @@
 import { ensureStoneStyles } from './StoneStyle.js';
 import { t, onLocaleChange } from '../i18n/index.js';
 import { TUTORIAL_CHAPTERS, chapterEnabled } from '../core/Tutorial.js';
+import { ACHIEVEMENTS, achievementEnabled } from '../core/Achievements.js';
 
 const TAB_TUTORIAL = 'tutorial';
 const TAB_ACHIEVEMENTS = 'achievements';
@@ -138,9 +139,53 @@ export class GuideScreen {
     this.panel.appendChild(body);
   }
 
-  // 成就页由 Build 58 R2 接入；未接入前不显示该页签
+  // 成就页（Build 58 R2）
   _achievementsTabEnabled() {
     return typeof this._renderAchievements === 'function';
+  }
+
+  _achievements() {
+    const extras = this._extras();
+    return ACHIEVEMENTS.filter(a => achievementEnabled(a, extras));
+  }
+
+  _unlockedAchievements() {
+    const st = this.game.progress && this.game.progress.state;
+    return new Set((st && st.achievements) || []);
+  }
+
+  _renderAchievements() {
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'flex:1;min-width:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding-right:4px;';
+    const list = this._achievements();
+    const unlocked = this._unlockedAchievements();
+    let done = 0;
+    for (const a of list) if (unlocked.has(a.id)) done++;
+
+    const head = document.createElement('div');
+    head.textContent = t('已达成 {n} / {m}', { n: done, m: list.length });
+    head.style.cssText = 'font-size:13px;color:#c9b46a;letter-spacing:1px;padding-bottom:6px;border-bottom:1px solid #4a5560;flex:0 0 auto;';
+    wrap.appendChild(head);
+
+    const grid = document.createElement('div');
+    grid.style.cssText = 'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;';
+    for (const a of list) {
+      const isDone = unlocked.has(a.id);
+      const card = document.createElement('div');
+      card.style.cssText = `padding:9px 11px;border:2px solid ${isDone ? '#8a7433' : '#3c454c'};
+        background:${isDone ? '#2f3033' : '#22262a'};display:flex;flex-direction:column;gap:3px;`;
+      const name = document.createElement('div');
+      name.textContent = isDone ? t(a.name) : '???';
+      name.style.cssText = `font-size:14px;font-weight:bold;color:${isDone ? '#f0d489' : '#7d878d'};`;
+      card.appendChild(name);
+      const desc = document.createElement('div');
+      desc.textContent = isDone ? t(a.desc) : t('未解锁');
+      desc.style.cssText = `font-size:12px;line-height:1.5;color:${isDone ? '#d6ded8' : '#6f787e'};`;
+      card.appendChild(desc);
+      grid.appendChild(card);
+    }
+    wrap.appendChild(grid);
+    return wrap;
   }
 
   _renderChapterList() {
