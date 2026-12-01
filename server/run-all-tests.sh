@@ -66,6 +66,7 @@ PURE_NODE_SUITES=(
     build59-entity-light        # B59 R2 实体光照统一（纯 node：统一材质注入/克隆不丢 onBeforeCompile/闪光通道/采样与地形同式/无 Lambert 绊线）
     build59-sky-atmos           # B59 R3 天空渐变与大气（纯 node：stops 表/插值连续性/光晕色/平色模式兼容/高度雾与接线绊线）
     build59-shadow              # B59 R4 方向光/软阴影/按需渲染（纯 node：昼夜方向/PCSS 结构/月亮影子强度/反射门控 Map 迭代/接线）
+    build59-water-lightcolor    # B59 R5 水体观感（纯 node：水深色表单调压暗/四角深度染色/八度波纹/菲涅尔分层反射/零新增顶点属性）
     end-dragon                 # 末影龙 Boss 回归（纯 node：类型注册/柱顶水晶/DragonAI 状态机/击败链路/末地门控）
     end-gateway                # 龙败奖励链回归（纯 node：折跃门注册/选址/建门/角度配对/返程喷泉门/幂等门控）
     end-city                   # 末地城结构回归（纯 node：方块/潜影贝注册/选址漏斗/落地/箱子三向/loot 保底/确定性）

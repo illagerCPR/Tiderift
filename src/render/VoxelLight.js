@@ -344,14 +344,18 @@ export function applyVoxelLightWater(material) {
         '  vec3 V = normalize(cameraPosition - vWorldPos);',
         '  vec3 N0 = normalize(vNrmW);',
         '  float isTop = step(0.5, N0.y);',
-        // 两轴正弦波纹扰动法线（uTime 暂停冻结；振幅 0.05 保持块状风格不碎）
-        '  vec2 rip = vec2(',
-        '    sin(vWorldPos.x * 1.9 + uTime * 1.7) + 0.6 * sin(vWorldPos.z * 3.1 - uTime * 2.3),',
-        '    cos(vWorldPos.z * 2.3 + uTime * 1.3) + 0.6 * cos(vWorldPos.x * 2.7 + uTime * 1.9)',
-        '  ) * 0.05;',
-        '  vec3 N = mix(N0, normalize(vec3(rip.x, 1.0, rip.y)), isTop);',
         '  float ndv = max(dot(N0, V), 0.0);',
         '  float fresnel = pow(1.0 - ndv, 3.0);',
+        // B59 R5 波纹法线：三组不同频率/相位的滚动波叠加（uTime 暂停冻结）；
+        // 振幅随视角变化——正视水面平缓、掠射时起伏明显（真实水面就是这样，且不碎块状风格）
+        '  float ripAmp = mix(0.030, 0.075, 1.0 - ndv);',
+        '  vec2 rip = vec2(',
+        '    sin(vWorldPos.x * 1.9 + uTime * 1.7) + 0.6 * sin(vWorldPos.z * 3.1 - uTime * 2.3)',
+        '      + 0.35 * sin((vWorldPos.x + vWorldPos.z) * 4.3 + uTime * 3.1),',
+        '    cos(vWorldPos.z * 2.3 + uTime * 1.3) + 0.6 * cos(vWorldPos.x * 2.7 + uTime * 1.9)',
+        '      + 0.35 * cos((vWorldPos.x - vWorldPos.z) * 3.9 - uTime * 2.7)',
+        '  ) * ripAmp;',
+        '  vec3 N = mix(N0, normalize(vec3(rip.x, 1.0, rip.y)), isTop);',
         // 反射色：L4-A 有反射 RT 时顶面用真场景倒影（波纹扰动采样 + 越界回退天空色），
         // 其余（关闭/基础档、水中、侧面）维持 L1 菲涅尔天空色
         '  vec3 reflC = uSkyColor;',
@@ -363,7 +367,7 @@ export function applyVoxelLightWater(material) {
         '    reflC = mix(uSkyColor, min(texture2D(uReflMap, suv).rgb, vec3(1.0)), fade);',
         '  }',
         // 菲涅尔混合：掠射角水面混入反射色（夜晚雾色即夜空色，自动变暗）
-        '  gl_FragColor.rgb = mix(gl_FragColor.rgb, reflC, fresnel * 0.55);',
+        '  gl_FragColor.rgb = mix(gl_FragColor.rgb, reflC, mix(0.30, 0.86, fresnel));',
         // 太阳镜面高光（日照）+ 月亮镜面（夜，方向 = -uSunDir）
         '  vec3 sunD = normalize(uSunDir);',
         '  vec3 Hs = normalize(V + sunD);',

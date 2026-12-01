@@ -43,6 +43,24 @@ const FACE_LIGHT = [0.7, 0.7, 1.0, 0.5, 0.85, 0.85];
 // AO 档位 → 顶点色乘子（0=无遮蔽，3=两侧+对角全遮蔽）
 const AO_CURVE = [1.0, 0.8, 0.62, 0.45];
 
+// B59 R5 水深色表：[0]=不入表占位，[1..] = 深度 1..N 的乘子（指数衰减向深水色收敛）。
+// 乘子作用在顶点色上（水材质 vertexColors），与水体素光相乘 → 浅水亮青、深水暗蓝。
+export const WATER_DEPTH_TINT = [
+  null,
+  [0.92, 1.00, 0.98],
+  [0.84, 0.96, 0.98],
+  [0.76, 0.92, 0.98],
+  [0.68, 0.87, 0.97],
+  [0.61, 0.82, 0.96],
+  [0.55, 0.77, 0.95],
+  [0.49, 0.72, 0.94],
+  [0.44, 0.67, 0.93],
+  [0.40, 0.62, 0.92],
+  [0.36, 0.58, 0.91],
+  [0.33, 0.54, 0.90],
+  [0.30, 0.50, 0.89],
+];
+
 // 渲染质量开关（视频设置面板写入；改动后需 markAllDirty 重建区块网格生效）
 export const RenderQuality = {
   smoothLighting: true,  // 平滑光照（四角取邻格均值）
@@ -204,6 +222,19 @@ export class ChunkMeshBuilder {
   _blockLAt(x, y, z) {
     if (y < 0 || y >= CHUNK_HEIGHT) return 0;
     return this._blockLCache[(y * PAD + z + 1) * PAD + x + 1];
+  }
+
+  // B59 R5 水深：从水面格向下数"连续水"的格数（到第一个非水方块为止，上限 24）。
+  // 只查本地方块缓存（同列，纵向 256 格全在缓存内），worker 路径同样可用。
+  _waterDepthAt(x, y, z) {
+    const waterId = this._cache[this._cidx(x, y, z)];
+    if (!waterId) return 1;
+    let depth = 0;
+    for (let yy = y; yy > y - 24 && yy >= 0; yy--) {
+      if (this._solidAt(x, yy, z) !== waterId) break;
+      depth++;
+    }
+    return Math.max(1, depth);
   }
 
   // 填充局部缓存：内部直接拷贝，边界查 world
@@ -779,7 +810,12 @@ export class ChunkMeshBuilder {
           const x0 = x, x1 = x + w, z0 = z, z1 = z + d;
           wPos.push(x0, sy, z0, x0, sy, z1, x1, sy, z0, x1, sy, z1);
           wNorm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
-          wCol.push(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
+          // B59 R5：水色随水深——浅水偏青透亮、深水偏深蓝压暗（吸收色）。复用现有顶点色通道，
+          // 不新增顶点属性（红线：新增属性 ≤ 4 字节/顶点，这里 0 字节）
+          for (const [cxr, czr] of [[x0, z0], [x0, z1], [x1, z0], [x1, z1]]) {
+            const k = WATER_DEPTH_TINT[this._waterDepthAt(cxr, y, czr)] || WATER_DEPTH_TINT[WATER_DEPTH_TINT.length - 1];
+            wCol.push(k[0], k[1], k[2]);
+          }
           // 顶点体素光：取每角上方格（空气）的光
           const cornerL = (cxr, czr) => {
             wVLight.push(this._skyAt(cxr, y + 1, czr) / 15, this._blockLAt(cxr, y + 1, czr) / 15);
