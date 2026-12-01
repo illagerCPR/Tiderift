@@ -1,0 +1,16 @@
+# .gitlab-ci.yml —— 占位文件：本分支不执行任何实际任务
+#
+# 早期版本分支只保留源码，由使用者自行编译，不提供构建、测试或部署。
+#
+# 这个文件存在的唯一目的：GitLab 只有在仓库「没有」CI 配置时才会为该分支套用
+# Auto DevOps 模板；放一份不含实际作业的配置，就能让该分支彻底不跑 Auto DevOps。
+#
+# 因此这里只有一个打印语句的占位作业。请勿在此添加任何构建/测试/发布任务。
+
+placeholder:
+  image: alpine:3.24
+  timeout: 10 minutes
+  interruptible: true
+  allow_failure: true
+  script:
+    - 'echo "Placeholder only, this branch ships source code and runs no CI tasks."'
