@@ -132,3 +132,70 @@
 - 现在：`Renderer` 构造里 `info.autoReset = false`，`Game.loop()` 帧首调 `resetStats()`，帧末（render 之后）读 `stats` 即为**整帧所有 pass 的累计**（含 `update()` 里触发的 shadow pass）。
 - 读数入口收敛成两个成员：`Renderer.resetStats()` 与 `get stats()`；调试屏只认这两个，别在别处直接摸 `renderer.renderer.info`。
 - 面板上的 `calls/tris` 数量级参考（1280×720、swiftshader、完整档关闭）：约 200~380 draws / 410k~800k tris。
+
+## Build 59 批次（2026-12-01 交付）—— 光照重构：完整档接近原版风格光影包
+
+**口径（用户原话）**：「原版光影，特指原版 mod 光影」= BSL / Complementary 一类光影包，不是 MC 原生无光影画面。
+本批把「同一套光贯穿地形/水/实体/后处理」作为重构目标，而不是堆特效。
+
+### 单一真相：LightingModel + Lightmap（R1）
+
+- `src/render/light/LightingModel.js`（**纯函数**，node 可测）是全部亮度口径的唯一来源：
+  `skyLevelCurve`（vanilla 型 `l/(4-3l)`，混合系数 `SKY_CURVE_MIX`）、`blockLevelCurve`（幂次+增益，
+  火把光池更亮）、`evaluate()`（**片元公式的 JS 镜像**，粒子等 CPU 侧采样共用）、`GFX_TIERS`（档位能力表）。
+- `src/render/light/Lightmap.js` 把曲线烘成两张 16×16 RGBA8 DataTexture，片元按顶点插值出的
+  **分数级别**采样（`lutLevel`：`(clamp(l,0,1)*15+0.5)/16`，LinearFilter 插值）。
+  **这是必须走纹理而不能逐顶点算的原因**：逐顶点算会把曲线冻进网格，改曲线就得重建所有区块。
+- `uLightMode`（0 旧线性 / 1 曲线）分支保留旧式 else 分支 —— **关闭/基础档逐像素不变**（实测天空区 mean|Δ|=0.000）。
+
+### 实体统一材质（R2）
+
+- `src/render/light/EntityMaterial.js` = `MeshBasicMaterial` + 注入（同格 lightmap × 面方向太阳项 ×
+  阴影 × 闪光通道）。**Lambert 已从 src/ 全部退场**（`tests/build59-entity-light.mjs` 有绊线）。
+- **两个必须记住的坑**：① `Material.copy()` **不复制 `onBeforeCompile`** —— 直接 `material.clone()`
+  会把注入丢掉，必须走 `cloneEntityMaterial()`；② 方块手持物模板的 `material` 是**六面数组**，
+  克隆/写 uniform 要判 `Array.isArray`。光照状态存 `WeakMap`（不是 userData，后者会被 clone 浅拷贝串味）。
+- `entityLight.js` 退化为采样器：按同档公式（关闭/基础档线性、完整档曲线）取样写 uniform，不再改颜色/emissive。
+
+### 天空渐变与大气（R3）
+
+- `src/render/SkyGradient.js`：`SKY_STOPS` 双色表（11 锚点，纯数据）+ `sampleSkyStops` + ShaderMaterial。
+  仰角曲线 `pow(up, 1.25)`——**指数 < 1 时仰角十几度就被天顶色冲淡，晨昏暖带只剩贴地一条线**（实测）。
+- `uMode = 0` 是平色路径，与旧纯色球逐像素一致（固定天色维度、低档全走它）。
+- 雾色 = 地平线色（天空与雾连续）；高度雾替换 `<fog_fragment>`（低处 ×1.35 / 山巅 ×0.55），
+  `uFogHeight=0` 时逐字等价原生式。
+- **事故与护栏**：`uFogHeight` 只加进 uniform 表忘了写 GLSL 声明 → 片元编译失败，**整个 solid/water
+  网格消失**，而 node 套件和 `window.onerror` 都看不见（three 只打 `console.error`）。
+  现在 `tests/build59-sky-atmos.mjs` 有一条「GLSL 引用的每个 `uXxx` 必须有声明」的绊线。
+
+### 方向光 / PCSS / 按需渲染（R4）
+
+- 完整档方向光不再依赖 `uShadowOn`：太阳与月亮各一路 N·L（受光提亮 0.16/0.10、背光压暗 0.42/0.26），
+  地形与实体**系数同源**；关掉阴影也有立体感。
+- PCSS：5 点 blocker 搜索（未遮挡面只付 5 次采样）→ 半影随接收面到遮挡物距离放大 → 3×3 自适应 PCF。
+  **首版 8+16 采样在 SwiftShader 下会把页面卡死**（软件光栅化付不起），压到 5+9 才可测。
+- 月光阴影：夜间 shadow 相机自动切到 `-sunDir`，强度 0.32（日光 0.5）。
+- 反射按需：视线朝上快判 + 水面包围球视锥测试（3 帧缓存）。反射 pass 实测 **130 calls / 535k tris**。
+- **历史坑（本轮修）**：`world.chunks` 是 **Map**，`PlanarReflection` 与 `SunShadow.setReceive`
+  原来用 `Object.keys()` 遍历（恒为空）——门控永远判「无水面」、receiveShadow 批量切换从未生效。
+
+### 水体（R5）
+
+- 水深吸收色写进**既有顶点色通道**（零新增顶点属性）：`ChunkMesh._waterDepthAt` 从水面格向下数
+  连续水格数（上限 24），按 `WATER_DEPTH_TINT` 取乘子。实测浅/深亮度差 31.6%。
+- 三组八度滚动波 + 振幅随视角（正视 0.030 / 掠射 0.075）；反射强度 `mix(0.30, 0.86, fresnel)`。
+- **未做**：彩色方块光（D2 的另一半）。需要给 `LightEngine` 加颜色通道（BFS 携带源色 + 每区块稀疏
+  数组 + worker 载荷），是独立一轮的工作量，本批没塞进来。
+
+### 验收口径速查
+
+| 指标 | B59 实测 | 阈值 |
+|---|---|---|
+| off 档天空/地面像素 | 0.000 / 0.04 | 不变 |
+| 晨昏地平线 R−B | +9.6（07:00）/ +46.1（17:30） | > +8 |
+| 正午天顶↔地平线亮度差 | 9.6% | > 8% |
+| 过曝率（>250） | 0.06% | < 1.5% |
+| 夜/火把下实体 vs 同格地形 | < 3% | ≤ 5% |
+| 月光影子 A/B（>6 占比） | 4.9%（t=0.80） | > 3% |
+| 水浅/深亮度差 | 31.6% | > 10% |
+| 反射 pass | 130 calls / 535k tris（水面出画整趟省掉） | 有门控 |

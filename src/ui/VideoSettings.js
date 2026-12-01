@@ -191,6 +191,11 @@ export class VideoSettings {
       this.game.settings.gfxShadows = !this.game.settings.gfxShadows;
       this._apply();
     });
+    // 软阴影（B59 R4：PCSS 变半影；关掉回原生 3×3 PCF，省 shadow 采样）
+    mkRow('gfxSoftShadow', gGfx).addEventListener('click', () => {
+      this.game.settings.gfxSoftShadow = this.game.settings.gfxSoftShadow === false;
+      this._apply();
+    });
     // 全屏（不持久化，按浏览器当前状态显示；归入"画面"组）
     this.fullscreenBtn = document.createElement('button');
     this.fullscreenBtn.className = 'cw-stone-btn';
@@ -254,6 +259,7 @@ export class VideoSettings {
     this.rows.gfxGodRays.textContent = t('体积光: {v}{h}', { v: onOff(s.gfxGodRays), h: subHint });
     this.rows.gfxWaterReflection.textContent = t('水面真反射: {v}{h}', { v: onOff(s.gfxWaterReflection !== false), h: subHint });
     this.rows.gfxShadows.textContent = t('太阳阴影: {v}{h}', { v: onOff(s.gfxShadows !== false), h: subHint });
+    this.rows.gfxSoftShadow.textContent = t('软阴影: {v}{h}', { v: onOff(s.gfxSoftShadow !== false), h: subHint });
     this.fullscreenBtn.textContent = t('全屏: {v}', { v: document.fullscreenElement ? t('开（点击退出）') : t('关（点击进入）') });
   }
 

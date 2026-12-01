@@ -145,7 +145,10 @@ function fakeRenderer() {
 // ── ⑤ 接线 ─────────────────────────────────────────────────────────────
 {
   const settings = srcOf('../src/core/Settings.js');
-  ok(settings.includes('uShadowSoft.value = caps.shadows ? 1 : 0'), 'Settings 按能力表写 uShadowSoft');
+  // R6 增设「软阴影」开关：仍是能力表 ∧ 用户子开关
+  ok(settings.includes('uShadowSoft.value = (caps.shadows && s.gfxSoftShadow !== false) ? 1 : 0'),
+    'Settings 按能力表 + 软阴影开关写 uShadowSoft');
+  ok(settings.includes('gfxSoftShadow: true'), '软阴影设置项默认开');
   ok(GFX_TIERS.full.shadows === true && GFX_TIERS.basic.shadows === false, '阴影能力只在完整档');
 
   const game = srcOf('../src/player/Game.js');

@@ -124,10 +124,13 @@ agent-browser（实测 0.35.2，`npm i -g agent-browser`）是本项目的**第�
 - **双通道体素光**：`src/core/LightEngine.js`——天光（日光柱 + BFS 横向扩散）与方块光（`def.light>=13` 作源）各 0-15。天光特例：**垂直向下穿过全透格无衰减（15 保持 15）**；其他方向 -1-不透明度。方块光每步 -1-不透明度。
 - **增量更新**：`World.setBlock` 末尾调 `lightEngine.onBlockChanged(oldId, newId)`——移除走**双队列算法**（removal BFS + 前沿重泛洪），天光 removal 有"向下 15 光柱一并移除"特例；挖开方块走"列重播种（`_reseedColumn`）+ 邻居流入"；新光源直接 set+BFS。**任何写方块必须走 `World.setBlock`**，光照才会跟着更新（远程方块改动同样经它，视觉自动同步）。
 - **新区块**：`ensureChunk` 生成+应用修改后立即 `initChunkLight`（列播种 + 光源 + 已加载邻居边界光入队，泛洪自然完成双向导入导出并标脏邻居）。未加载区块采样兜底：天光按 15、方块光按 0。
-- **着色**：`ChunkMesh.js` 顶点携带 `voxelLight`（skyL/blockL 归一化）+ `color`（面向系数 × AO）。平滑光照 = 面邻格 + AO 三格中不透明格跳过后的均值；AO 用 `AO_SAMPLES` 静态偏移表 + `AO_CURVE`，**各向异性时翻转对角线**（`a[1]+a[2] > a[0]+a[3]` → 换对角索引，绕向不变）。cross 植物取自身格光；合并水顶面取每角上方格光。
-- **材质**：solid/water 是 builder 上的**共享 MeshBasicMaterial**（`applyVoxelLight` 注入 onBeforeCompile：`max(uSunTint*skyL*uDayLight, uTorchTint*blockL)` 再抬底 `uMinLight=0.035`）。**勿改回 Lambert**——场景方向光/环境光会把洞穴再次照亮，体素光失效；**勿改回每区块新建材质**（泄漏 + uniform 失联）。发光方块 light mesh 保持全亮 Basic，**不乘 AO/voxelLight**。
-- **昼夜**：`Game.update` 每帧只更新共享 uniform（`uDayLight = 0.10+0.90*getLightLevel()`、`uSunTint` 晨昏暖/夜晚冷，来源 `Sky.sunTint`）——**时间流逝零网格重建**。
-- **怪物受光**：`MobManager.update` 普通帧按所在格光调制 `material.color`（洞穴变暗/火把旁暖色）；受击/死亡 emissive 反馈是独立通道不冲突。
+- **着色**：`ChunkMesh.js` 顶点携带 `voxelLight`（skyL/blockL 归一化）+ `color`（面向系数 × AO，水面另叠水深色）。平滑光照 = 面邻格 + AO 三格中不透明格跳过后的均值；AO 用 `AO_SAMPLES` 静态偏移表 + `AO_CURVE`，**各向异性时翻转对角线**（`a[1]+a[2] > a[0]+a[3]` → 换对角索引，绕向不变）。cross 植物取自身格光；合并水顶面取每角上方格光。
+- **材质**：solid/water 是 builder 上的**共享 MeshBasicMaterial**（`applyVoxelLight` 注入 onBeforeCompile）。**勿改回 Lambert**（场景方向光/环境光会把洞穴再次照亮），**勿改回每区块新建材质**（泄漏 + uniform 失联）。发光方块 light mesh 保持全亮 Basic，**不乘 AO/voxelLight**。
+- **B59 起的两档口径**（`uLightMode`）：完整档先查 `Lightmap` 的 16×16 曲线 LUT 再做 max（`LightingModel.js` 是唯一真相，含 `GFX_TIERS` 能力表）；关闭/基础档走**逐字保留的旧线性式**（画面必须逐像素不变）。改亮度曲线的唯一入口是 `LightingModel.skyLevelCurve / blockLevelCurve`，别在 shader 里另写一份。
+- **实体**：全部走 `src/render/light/EntityMaterial.js`（Basic + 同源注入），`entityLight.js` 只做采样。`Material.copy()` **不复制 `onBeforeCompile`**，克隆必须走 `cloneEntityMaterial()`；方块手持物模板的 `material` 是**六面数组**。
+- **昼夜与方向光**：`Game.update` 每帧只更新共享 uniform（`uDayLight`/`uSunTint`/`uSunDir`），时间流逝零网格重建。完整档方向光是"太阳 + 月亮"两路 N·L（不依赖阴影开关），地形与实体系数同源；夜间 shadow 相机自动切到 `-sunDir`。
+- **注入 GLSL 的铁律**：任何在片元里用到的 `uXxx` **必须在片元头里有 `uniform` 声明**——漏了会让整块 solid/water 网格静默消失（three 只打 console.error，node 套件与 window.onerror 都看不见）。`tests/build59-sky-atmos.mjs` 有对应绊线。
+- **调色板式验收**：完整档的观感指标（晨昏 R−B、天顶/地平线亮度差、过曝率、实体/地形一致性、月光影子、水深层次）与实测值见 `docs/agent-notes/rendering-lighting.md` 的 B59 节。
 - **边界**：光照纯客户端视觉，**不进存档**（由方块数据重算）、**不进联机协议**；服务器测试零感知。
 - **性能锚点**（headless 软渲染）：单 chunk build ≈ 7ms（基线 3.5ms），仍在 2 chunk/帧预算内；真实 GPU 环境更宽裕。改动采样逻辑后必须重测。
 
@@ -135,6 +138,7 @@ agent-browser（实测 0.35.2，`npm i -g agent-browser`）是本项目的**第�
 
 - `Sky.time` 语义：`sunY = sin(time*2π - π/2)`，即 `0=半夜, 0.25=日出, 0.5=正午, 0.75=日落, 1=半夜`。`Sky.dayLength = 1200` 秒。
 - `skyColors` 数组的 t 锚点**必须**与上述太阳位置一一对应（0.25=粉橙日出，0.5=蓝天正午，0.75=粉橙日落，0/1=深夜）。错位会让玩家在白天看到夜空色，全屏偏暗。
+- **B59 起天空有两套色彩来源**：`Sky.skyColors`（旧单色表）供关闭/基础档与固定天色维度；`SkyGradient.SKY_STOPS`（天顶 + 地平线双色）供完整档。**两套并存是有意的**——改旧表等于改动低档画面（红线）。雾色跟 `Sky.skyColor` 走（完整档 = 地平线色），雾与天空因此连续。
 - 光强：`sunLight = 0.15 + dayFactor*1.3`，`ambient = 0.30 + dayFactor*0.50`，`dayFactor = max(0, sin(angle))`。夜晚保留 0.15 余晖避免伸手不见五指。
 
 ### 玩家受击与无敌帧

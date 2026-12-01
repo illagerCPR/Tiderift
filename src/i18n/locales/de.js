@@ -79,6 +79,7 @@ export const de = {
   '体积光: {v}{h}': 'Gottesstrahlen: {v}{h}',
   '水面真反射: {v}{h}': 'Wasserreflexionen: {v}{h}',
   '太阳阴影: {v}{h}': 'Sonnenschatten: {v}{h}',
+  '软阴影: {v}{h}': 'Weiche Schatten: {v}{h}',
   '全屏: {v}': 'Vollbild: {v}',
   '语言: {v}': 'Sprache: {v}',
   '语言': 'Sprache',

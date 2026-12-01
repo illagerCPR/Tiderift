@@ -79,6 +79,7 @@ export const en = {
   '体积光: {v}{h}': 'God Rays: {v}{h}',
   '水面真反射: {v}{h}': 'Water Reflection: {v}{h}',
   '太阳阴影: {v}{h}': 'Sun Shadows: {v}{h}',
+  '软阴影: {v}{h}': 'Soft Shadows: {v}{h}',
   '全屏: {v}': 'Fullscreen: {v}',
   '语言: {v}': 'Language: {v}',
   '语言': 'Language',

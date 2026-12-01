@@ -79,6 +79,7 @@ export const fr = {
   '体积光: {v}{h}': 'Rayons divins : {v}{h}',
   '水面真反射: {v}{h}': 'Reflets réels de l’eau : {v}{h}',
   '太阳阴影: {v}{h}': 'Ombres du soleil : {v}{h}',
+  '软阴影: {v}{h}': 'Ombres douces : {v}{h}',
   '全屏: {v}': 'Plein écran : {v}',
   '语言: {v}': 'Langue : {v}',
   '语言': 'Langue',
