@@ -3,7 +3,7 @@
 // 模型（自旋+浮动，缩放 0.25）+ 地面阴影贴片 + 数量精灵（≥2 时白字黑影）。
 // 几何/材质/贴图全部进程级共享缓存；drop 移除时仅 scene.remove，不 dispose（模板归 HeldItemMesh 缓存管）。
 import * as THREE from 'three';
-import { buildHeldItemTemplate } from './HeldItemMesh.js';
+import { buildHeldItemTemplate, cloneForEntity } from './HeldItemMesh.js';
 
 export const DROP_HALF = 0.125; // 模型半边长（0.25 缩放后，物理点级碰撞半径同值）
 
@@ -76,7 +76,7 @@ export function updateCountSprite(sprite, count) {
 export function attachDropModel(inner, name) {
   return buildHeldItemTemplate(name).then((tpl) => {
     if (!tpl) return false;
-    inner.add(tpl.clone(true));
+    inner.add(cloneForEntity(tpl));
     return true;
   });
 }

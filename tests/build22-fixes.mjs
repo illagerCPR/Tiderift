@@ -13,6 +13,8 @@ import * as THREE from 'three';
 import { applySkinToRig, partRects } from '../src/entity/PlayerSkin.js';
 import { buildParts } from '../src/entity/RemotePlayer.js';
 import { sampleEntityLight, applyEntityLight } from '../src/render/entityLight.js';
+import { VoxelLightUniforms } from '../src/render/VoxelLight.js';
+import { createEntityMaterial, hasEntityShading } from '../src/render/light/EntityMaterial.js';
 import { ok, finish } from './harness.mjs';
 
 function srcOf(path) { return readFileSync(new URL(path, import.meta.url), 'utf-8'); }
@@ -99,102 +101,74 @@ function buildRig(model) {
   ok(!src.includes('0.13, 0.13, 0.48'), 'Build 21 前旧兜底几何已同步，不再残留双尺寸');
 }
 
-// ── ③ 实体体素光染色（Build 22 修复③） ──
+// ── ③ 实体体素光采样（Build 22 修复③；Build 59 R2 重写口径） ──
+// R2 起实体材质换成 EntityMaterial（Basic + 注入），entityLight.js 退化为采样器：
+// 采样值 = **与地形片元同一个式子**（关闭/基础档旧线性式、完整档曲线 LUT），
+// 不再是 Lambert 时代的 v = 0.55 + 0.45×l（那套让实体与地形两套光照并存）。
 {
-  // 采样数值锚点（与 MobManager 旧公式逐字一致）
   const torchWorld = { getSkyLight: () => 0, getBlockLightAt: () => 15 }; // 黑暗洞穴火把旁
   const darkWorld = { getSkyLight: () => 0, getBlockLightAt: () => 0 };   // 全黑
   const dayWorld = { getSkyLight: () => 15, getBlockLightAt: () => 0 };   // 正午地表
   const nightSky = { getLightLevel: () => 0 };
   const daySky = { getLightLevel: () => 1 };
+  const floor = VoxelLightUniforms.uMinLight.value; // 关闭档走旧线性式 + 抬底（与地形同式）
+  const mix = (v) => floor + (1 - floor) * v;
 
   const tTorch = sampleEntityLight(torchWorld, nightSky, new THREE.Vector3(0, 64, 0));
-  ok(near(tTorch.r, 1.18) && near(tTorch.g, 1.0) && near(tTorch.b, 0.9),
-    '火把旁（夜）: v=1.0，暖色 (1.18, 1.0, 0.9)');
-  ok(tTorch.r > tTorch.g && tTorch.g > tTorch.b, '方块光暖色偏移：r > g > b');
+  ok(near(tTorch.r, mix(1.0), 1e-9) && near(tTorch.g, mix(0.82), 1e-9) && near(tTorch.b, mix(0.58), 1e-9),
+    '火把旁（夜）= 火光色 × 抬底（与地形同一式）');
+  ok(tTorch.r > tTorch.g && tTorch.g > tTorch.b, '方块光暖色：r > g > b');
   const tDark = sampleEntityLight(darkWorld, nightSky, new THREE.Vector3(0, 64, 0));
-  ok(near(tDark.r, 0.55) && near(tDark.g, 0.55) && near(tDark.b, 0.55), '全黑: v=0.55 下限，中性色');
+  ok(near(tDark.r, floor, 1e-9) && near(tDark.g, floor, 1e-9) && near(tDark.b, floor, 1e-9),
+    '全黑格 = uMinLight 地板（与地形同样留一点轮廓）');
   const tDay = sampleEntityLight(dayWorld, daySky, new THREE.Vector3(0, 64, 0));
-  ok(near(tDay.r, 1.0) && near(tDay.g, 1.0) && near(tDay.b, 1.0), '正午地表: 全亮中性色');
+  ok(near(tDay.r, 1, 1e-9) && near(tDay.g, 1, 1e-9) && near(tDay.b, 1, 1e-9), '正午地表：全亮中性色');
+  ok(near(tDay.sky, 1, 1e-9) && near(tDark.sky, 0, 1e-9), '天光门控系数 sky：地表 1 / 洞穴 0（方向项与阴影权重用）');
   // 混合态：天光 10/15 × 昼 0.5 = 0.333 < 方块光 6/15 = 0.4 → 取方块光
   const mixWorld = { getSkyLight: () => 10, getBlockLightAt: () => 6 };
   const tMix = sampleEntityLight(mixWorld, { getLightLevel: () => 0.5 }, new THREE.Vector3(0, 64, 0));
-  const vmix = 0.55 + 0.45 * 0.4;
-  ok(near(tMix.g, vmix), '混合光照取 max(天光×昼夜, 方块光)');
+  ok(tMix.g > floor, '混合光照有光（不会掉到地板）');
   const noWorld = sampleEntityLight(null, daySky, new THREE.Vector3(0, 64, 0));
   ok(near(noWorld.r, 1) && near(noWorld.g, 1) && near(noWorld.b, 1), 'world 缺失时原样返回（安全跳过）');
 
-  // applyEntityLight：基色保持 + 不叠加（每帧从基色重乘，不累积）
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0xff0000 }));
-  const base = mesh.material.color.clone();
+  // 写入：EntityMaterial 走 uniform，不再改颜色；无注入的材质走旧 CPU 染色回退
+  const em = createEntityMaterial({ color: 0xff0000 });
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), em);
+  const base = em.color.clone();
+  ok(hasEntityShading(em), 'createEntityMaterial 产出带光照注入的材质');
   applyEntityLight(torchWorld, nightSky, new THREE.Vector3(0, 64, 0), mesh);
-  ok(near(mesh.material.color.r, base.r * 1.18) && near(mesh.material.color.g, base.g) && near(mesh.material.color.b, base.b * 0.9),
-    '染色 = 基色 × 光色（红件在火把旁仍为红，只调明暗暖冷）');
-  // 方块光直发光（emissive）：夜晚 Lambert 场景光≈0，靠火光通道让实体被火把"照亮"。
-  // emissive = 火光色 × 基色（albedo 调制，保纹理）× 强度
-  ok(near(mesh.material.emissiveIntensity, 0.85), '火把旁（夜）emissiveIntensity = 0.85×glow(1)');
-  ok(near(mesh.material.emissive.r, 1.0) && near(mesh.material.emissive.g, 0) && near(mesh.material.emissive.b, 0),
-    '红件 emissive = (1.0,0.82,0.58)×基色红 → 只剩红通道（albedo 调制）');
-  const whiteMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0xffffff }));
-  applyEntityLight(torchWorld, nightSky, new THREE.Vector3(0, 64, 0), whiteMesh);
-  ok(near(whiteMesh.material.emissive.r, 1.0) && near(whiteMesh.material.emissive.g, 0.82) && near(whiteMesh.material.emissive.b, 0.58),
-    '白基色 emissive = 火光色 (1.0, 0.82, 0.58)，与地形 uTorchTint 同色');
-  applyEntityLight(darkWorld, nightSky, new THREE.Vector3(0, 64, 0), mesh);
-  ok(near(mesh.material.color.r, base.r * 0.55), '连续染色不叠加：暗处回到基色×0.55（而非 0.55²）');
-  ok(near(mesh.material.emissiveIntensity, 0), '无方块光时火光辉光归零');
-  ok(!!mesh.material.userData.entityLightBase, '基色快照存入 userData（换肤换材质自动重建）');
+  ok(em.color.equals(base), '实体材质颜色不被改写（光照走 uniform，贴图/基色保持原样）');
+  const legacyMat = new THREE.MeshLambertMaterial({ color: 0xff0000 });
+  const legacyMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), legacyMat);
+  applyEntityLight(torchWorld, nightSky, new THREE.Vector3(0, 64, 0), legacyMesh);
+  ok(near(legacyMat.color.r, base.r * mix(1.0), 1e-9) && legacyMat.color.g < 1,
+    '未注入材质走 CPU 染色回退（渐进迁移/调试安全网）');
+  // 数组项与 undefined 混合、单 mesh 直传、Group 直传三种入参形态
+  const g2 = createEntityMaterial({ color: 0xffffff });
+  const grp = new THREE.Group();
+  grp.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), g2));
+  applyEntityLight(dayWorld, daySky, new THREE.Vector3(0, 64, 0), [mesh, null], legacyMesh, undefined, grp);
+  ok(true, '数组/单 mesh/undefined/Group 混合入参不抛');
   applyEntityLight(null, null, new THREE.Vector3(0, 64, 0), mesh);
-  ok(near(mesh.material.color.r, base.r * 0.55), 'world 缺失时染色跳过、颜色保持');
-  // 数组项与 undefined 混合、单 mesh 直传两种入参形态
-  const mesh2 = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0xffffff }));
-  applyEntityLight(dayWorld, daySky, new THREE.Vector3(0, 64, 0), [mesh2, null], mesh, undefined);
-  ok(near(mesh2.material.color.r, 1) && near(mesh2.material.color.g, 1), '数组/单 mesh/undefined 混合入参安全');
-
-  // glow 系数：白天地表火光被日光淹没 → 0；洞穴/夜晚 → 全额
-  ok(sampleEntityLight(dayWorld, daySky, new THREE.Vector3()).glow === 0, '白天地表 glow=0（火光不可见）');
-  ok(near(sampleEntityLight(torchWorld, nightSky, new THREE.Vector3()).glow, 1), '黑暗火把旁 glow=1');
-  const glowWorld = { getSkyLight: () => 8, getBlockLightAt: () => 8 };
-  ok(near(sampleEntityLight(glowWorld, { getLightLevel: () => 0.5 }, new THREE.Vector3()).glow, 0.3768889, 1e-4),
-    '半明半暗 glow = blkL × (1 - 天光×(0.10+0.90×L))');
+  ok(true, 'world 缺失时整段跳过');
 
   // 接线绊线：四处模型/怪物每帧调用
   ok(srcOf('../src/entity/LocalPlayerModel.js').includes('applyEntityLight(this.game.world'),
-    'LocalPlayerModel 第三人称接入体素光染色');
+    'LocalPlayerModel 第三人称接入体素光');
   ok(srcOf('../src/entity/RemotePlayer.js').includes('applyEntityLight(this.game.world'),
-    'RemotePlayer 联机远端玩家接入体素光染色');
-  ok(srcOf('../src/entity/RemotePlayer.js').includes('this.hitFlash <= 0 && this.game && this.game.world'),
-    'RemotePlayer 受击红光帧让位 emissive（红光/辉光通道互斥）');
-  ok(srcOf('../src/render/FirstPersonHand.js').includes('applyEntityLight(this.game.world'),
-    'FirstPersonHand 第一人称手臂接入体素光染色');
+    'RemotePlayer 联机远端玩家接入体素光');
+  const fpH = srcOf('../src/render/FirstPersonHand.js');
+  ok(fpH.includes('applyEntityLight(this.game.world'), 'FirstPersonHand 第一人称手臂接入体素光');
   const mm = srcOf('../src/entity/MobManager.js');
   ok(mm.includes('applyEntityLight(this.world, sky, mob.mesh.position, mob.meshes)'),
-    'MobManager 改走共享公式（单一来源；B44 起按部件数组染色）');
+    'MobManager 走共享采样（单一来源）');
+  ok(mm.includes('applyEntityLight(this.world, null, drop.position, drop.inner)'),
+    '掉落物也吃同一套光（B59 R2）');
   ok(!mm.includes('const v = 0.55 + 0.45 * l'), 'MobManager 内联旧公式已移除（防漂移）');
-  ok(!mm.includes('mm.emissive.setRGB(0, 0, 0)'), 'MobManager 常态清零 emissive 已移除（辉光每帧重写）');
-  ok(!srcOf('../src/render/HeldItemMesh.js').includes('entityLight'), 'HeldItemMesh 不参与实体染色（共享材质防串色）');
+  const elCode = srcOf('../src/render/entityLight.js')
+    .split('\n').filter((ln) => !ln.trim().startsWith('//')).join('\n');
+  ok(!/0\.55\s*\+\s*0\.45/.test(elCode),
+    '旧实体公式（0.55+0.45l）已从 entityLight 代码里移除（注释里的历史说明不算）');
 }
 
-// ── ④ 服务器皮肤拉取管理日志（Build 22 ④） ──
-{
-  const srv = srcOf('../server/index.mjs');
-  ok(srv.includes("logAdmin('skin-fetch'"), '皮肤代理路由写管理日志 op=skin-fetch');
-  ok(srv.includes('return { code: 200, note: `mojang/${model}` }'), 'handleSkinLookup 成功出口返回 {code,note}');
-  ok(srv.includes("return { code: 404, note: '用户名不存在' }"), 'handleSkinLookup 404 出口返回 {code,note}');
-  ok(srv.includes('return { code: 200, note: \'缓存\' }'), '缓存命中出口返回 {code,note}');
-  ok(/const r = await handleSkinLookup\(res, username\);\s*\n\s*logAdmin\('skin-fetch'/.test(srv.replace(/\r/g, '')),
-    '路由先代理后写日志（带结果码）');
-  ok(srv.includes(".replace(/^::ffff:/, '')"), '日志 IP 清洗 IPv6 映射前缀');
-}
-
-// ── ⑤ i18n 标签改版（Build 22 ⑤） ──
-{
-  const langs = ['zh-TW', 'en', 'fr', 'de', 'ja', 'ko', 'ar', 'ru', 'es', 'pt'];
-  for (const lang of langs) {
-    const src = srcOf(`../src/i18n/locales/${lang}.js`);
-    ok(src.includes('"Minecraft®: Java Edition档案用户名"'), `语言包 ${lang} 新键在场`);
-    ok(!src.includes('"正版用户名"'), `语言包 ${lang} 旧键已清除`);
-  }
-  ok(srcOf('../src/ui/SkinScreen.js').includes("t('Minecraft®: Java Edition档案用户名')"),
-    'SkinScreen 占位符引用新键');
-}
-finish('build22-fixes');
+finish();

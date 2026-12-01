@@ -6,11 +6,14 @@ import * as THREE from 'three';
 import { playerColorHue, playerColorCss } from '../net/playerColor.js';
 import { targetInterpDelay } from '../net/netStats.js';
 import { SVGTextures } from '../render/SVGTextures.js';
-import { buildHeldItemTemplate } from '../render/HeldItemMesh.js';
+import { buildHeldItemTemplate, cloneForEntity, disposeForEntity } from '../render/HeldItemMesh.js';
 import { RemoteHotbarSprite } from '../render/RemoteHotbarSprite.js';
 import { applySkinToRig, loadImageFromURL, normalizeSkin } from './PlayerSkin.js';
 import { applyEntityLight } from '../render/entityLight.js';
+import { createEntityMaterial, setEntityFlash } from '../render/light/EntityMaterial.js';
 import { HumanoidAnimator, applyHumanoidPose, applyBodyOffset } from './anim/HumanoidAnimator.js';
+
+const HURT_FLASH_COLOR = new THREE.Color(0.8, 0.05, 0.05); // 远端玩家受击红光（B59 R2 闪光通道）
 
 // 简化方块人部件（局部坐标原点在脚 y=0，单位：格；1px = 1/16 格）
 // Build 21 M1：尺寸对齐原版（head 8³ / body 8×12×4 / arm 4×12×4 / leg 4×12×4 px），
@@ -62,7 +65,7 @@ export class RemotePlayer {
       else if (def.role === 'body') c = color;
       else if (def.role === 'leg') c = color.clone().multiplyScalar(0.75);
       else c = color.clone();
-      const mat = new THREE.MeshLambertMaterial({ color: c });
+      const mat = createEntityMaterial({ color: c }); // B59 R2：统一实体材质
       const mesh = new THREE.Mesh(geo, mat);
 
       if (def.pivot) {
@@ -201,13 +204,14 @@ export class RemotePlayer {
     const seq = ++this._heldSeq;
     if (this.heldGroup) {
       if (this.heldGroup.parent) this.heldGroup.parent.remove(this.heldGroup);
+      disposeForEntity(this.heldGroup); // B59 R2：克隆出来的材质是实例独享，随实例释放
       this.heldGroup = null;
     }
     if (!this.heldItem) return;
     const tpl = await buildHeldItemTemplate(this.heldItem);
     if (seq !== this._heldSeq) return; // 期间已换成别的物品，丢弃旧结果
     if (!tpl) return;
-    const g = tpl.clone();
+    const g = cloneForEntity(tpl); // 独立材质：手持物按玩家所在格取光
     g.scale.set(0.26, 0.26, 0.26);
     // Build 21 修复 B：原 z=+0.22 挂在模型背后侧（面朝 -Z），移到掌前（-Z 方向）
     g.position.set(0, -0.85, -0.28);
@@ -278,20 +282,21 @@ export class RemotePlayer {
   }
 
   update(dt) {
-    // Build 22：体素光染色——火把/荧石照亮远端玩家本体（base+overlay，与怪物同一公式）。
-    // 受击红光帧跳过（emissive 让位红光通道；红光结束的下一帧由本调用重写火光辉光）
-    if (this.hitFlash <= 0 && this.game && this.game.world) {
-      applyEntityLight(this.game.world, this.game.sky, this.group.position, this.parts, this.overlayMeshes);
+    // B59 R2：远端玩家本体（base+overlay+手持物）按所在格取光，写入统一材质 uniform。
+    // 光照与受击红光是两个独立通道（uniform 里各占一份），不再需要"红光帧让位"的互斥
+    if (this.game && this.game.world) {
+      applyEntityLight(this.game.world, this.game.sky, this.group.position, this.parts, this.overlayMeshes, this.heldGroup);
     }
 
-    // 受击红光（per-player 材质 emissive）
+    // 受击红光（统一材质的闪光通道，替代 Lambert emissive）
     if (this.hitFlash > 0) {
       this.hitFlash -= dt;
-      for (const m of this.parts) {
-        m.material.emissive.setRGB(0.8, 0.05, 0.05);
-        m.material.emissiveIntensity = Math.max(0, this.hitFlash / 0.2) * 0.8;
-      }
+      const amount = Math.max(0, this.hitFlash / 0.2) * 0.8;
+      for (const m of this.parts) setEntityFlash(m.material, amount, HURT_FLASH_COLOR);
+    } else if (this._flashWasOn) {
+      for (const m of this.parts) setEntityFlash(m.material, 0);
     }
+    this._flashWasOn = this.hitFlash > 0;
 
     // 阶段5 时间戳对齐插值：从缓冲找包围"渲染时刻"的两个样本，线性插值出目标位姿
     const buf = this._buffer;
@@ -379,9 +384,10 @@ export class RemotePlayer {
     for (const m of this.parts) { m.geometry.dispose(); m.material.dispose(); }
     this.parts = [];
     this.joints = {};
-    // 阶段10：释放手持物 3D 模型（几何/材质来自共享缓存，无需 dispose）
+    // 阶段10：释放手持物 3D 模型（几何/贴图来自共享缓存；材质自 R2 起是实例克隆，须 dispose）
     if (this.heldGroup) {
       if (this.heldGroup.parent) this.heldGroup.parent.remove(this.heldGroup);
+      disposeForEntity(this.heldGroup);
       this.heldGroup = null;
     }
     if (this.nameSprite) {

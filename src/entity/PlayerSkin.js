@@ -9,6 +9,7 @@
 //      localStorage 键 project-mc-skin-v1（单机本地，联机同步走 M2 协议）
 // 纯数据函数（partRects/faceRects/isLegacySkin 归一化坐标）node 可测；canvas/Image 操作仅浏览器路径。
 import * as THREE from 'three';
+import { createEntityMaterial } from '../render/light/EntityMaterial.js';
 
 // 默认皮肤（Build 21 M1，res/default_skin/）：用 new URL(..., import.meta.url) 引入——
 // Vite dev 直接 serve、build 时打包进 dist；node 测试环境 import 仅得 file:// href（无副作用）。
@@ -121,8 +122,9 @@ export function applySkinToRig(rig, img, model = 'classic') {
   texture.magFilter = THREE.NearestFilter;
   texture.minFilter = THREE.NearestFilter;
   texture.generateMipmaps = false;
-  const baseMat = new THREE.MeshLambertMaterial({ map: texture });
-  const ovMat = new THREE.MeshLambertMaterial({
+  // B59 R2：统一实体材质（Basic + 光模注入）——玩家模型与地形同一套光，夜间不再整体发黑
+  const baseMat = createEntityMaterial({ map: texture });
+  const ovMat = createEntityMaterial({
     map: texture, transparent: true, alphaTest: 0.01, side: THREE.DoubleSide,
   });
   const disposables = [];

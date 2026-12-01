@@ -135,8 +135,12 @@ const close = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps;
   ok(fp.includes('this._disposeArmOverlay()') && fp.indexOf('this._disposeArmOverlay()') < fp.indexOf('new THREE.CanvasTexture(img)'),
     '换肤先摘旧袖子再建新贴图（不叠壳）');
   ok(fp.includes('alphaTest: 0.01'), '袖子材质保留 alphaTest');
-  ok(fp.includes('applyEntityLight(this.game.world, this.game.sky, this.game.player.position, this.armMesh, this.armOverlay)'),
-    '体素光染色覆盖手臂 + 袖子（火把下袖子同样受光）');
+  // B59 R2：调用串新增手持物挂点（itemGroup 里的克隆模型也要按同格取光），
+  // 口径改成"手臂与袖子都必须出现在入参里"，不再钉死整串
+  const lightCall = (fp.match(/applyEntityLight\(this\.game\.world[^;]*\)/) || [''])[0];
+  ok(lightCall.includes('this.armMesh') && lightCall.includes('this.armOverlay'),
+    '体素光覆盖手臂 + 袖子（火把下袖子同样受光）');
+  ok(lightCall.includes('this.itemGroup'), '手持物克隆模型一并取光（B59 R2）');
   ok(fp.includes('partRects(model).armR.dims'), '外扩尺寸取部件像素规格（classic/slim 自适应）');
 
   const skin = srcOf('../src/entity/PlayerSkin.js');

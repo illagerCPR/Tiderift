@@ -1,64 +1,104 @@
-// entityLight.js -- 实体体素光染色共享助手（Build 22）
-// 背景：火把/荧石等发光方块此前只照亮地形（体素光 shader），怪物有 MobManager 的逐帧
-// 染色，但玩家模型（本地第三人称 / 联机远端玩家 / 第一人称手臂）完全不受方块光影响。
-// 本文件把"按所在格体素光调制实体颜色"的公式抽成单一来源：怪物与玩家共用，防漂移。
-// 公式：亮度 v = 0.55 + 0.45 × max(天光×昼夜系数, 方块光)，方块光附加暖色偏移（火把暖光）。
+// entityLight.js -- 实体光照采样与写入（Build 59 R2 重写）
+// 背景：B22 起实体走"Lambert 场景光 + CPU 颜色染色"（v = 0.55 + 0.45 × max(天光×昼夜, 方块光)），
+// 与地形的体素光 shader 是两套公式——同格火把下方块/怪/手/粒子四种亮度。
+// B59 R2 起：实体材质换成 EntityMaterial（Basic + 注入），本文件退化为**采样器**——
+// 按实体所在格取体素光，用与地形片元完全相同的式子（完整档 LightingModel.evaluate 的曲线，
+// 关闭/基础档沿用旧线性式，与同档地形保持一致）算出 ambient，再写入材质的 uniform；
+// 方向项/阴影/受击闪光都在材质注入里做，这里不再调制颜色或 emissive。
 import * as THREE from 'three';
+import { VoxelLightUniforms } from './VoxelLight.js';
+import { evaluate, skyLevelCurve } from './light/LightingModel.js';
+import { writeEntityLight, hasEntityShading } from './light/EntityMaterial.js';
 
-// 采样世界坐标 pos（实体脚底）所在格的光照染色，写入 out 并返回；world 缺失时原样返回。
-// 附带：blkL（方块光 0-1）、skyDay（天光×昼夜，0-1）、glow（火光直发光系数——
-// 夜晚/洞穴时方块光对实体的 emissive 贡献，对应地形 shader 的 max(日光, 火光) 火光路）。
+// 采样体素光，写入 out 并返回：r/g/b = 该格的 ambient 光色（含亮度曲线/昼夜/火光色/抬底），
+// sky = 天光门控系数（0..1，供材质决定方向项与阴影权重强弱），skyL/blkL = 原始归一化级别。
+// world 缺失（存档切换间隙）时原样返回，调用方保持上一帧的光照。
+// 备注：日夜系数直接读共享 uniform uDayLight（Game.update 每帧写入、已含维度覆盖），
+// 因此不再需要传 Sky 实例；第二个参数保留只为兼容既有调用签名。
 export function sampleEntityLight(world, sky, pos, out = { r: 1, g: 1, b: 1 }) {
   if (!world) return out;
   const bx = Math.floor(pos.x), by = Math.floor(pos.y + 0.5), bz = Math.floor(pos.z);
-  const skyL = world.getSkyLight(bx, by, bz) / 15;
-  const blkL = world.getBlockLightAt(bx, by, bz) / 15;
-  const day = 0.10 + 0.90 * (sky ? sky.getLightLevel() : 1);
-  const l = Math.max(skyL * day, blkL);
-  const v = 0.55 + 0.45 * l;
-  out.r = v * (1 + 0.18 * blkL);
-  out.g = v;
-  out.b = v * (1 - 0.10 * blkL);
+  // 光级归一化并钳到 [0,1]（脏世界/未初始化区块可能给出 NaN 或越界值）
+  const skyL = _level(world.getSkyLight(bx, by, bz));
+  const blkL = _level(world.getBlockLightAt(bx, by, bz));
+  const u = VoxelLightUniforms;
+  const dayLight = u.uDayLight.value;
+  const minLight = u.uMinLight.value;
+  const full = u.uLightMode.value > 0.5;
+  let sr, sg, sb;
+  if (full) {
+    // 完整档：与地形片元同一条曲线（LightingModel.evaluate 就是它的 JS 镜像）
+    evaluate(skyL, blkL, {
+      dayLight,
+      sunTint: u.uSunTint.value,
+      blockTint: u.uTorchTint.value,
+      minLight,
+    }, out);
+    sr = out.r; sg = out.g; sb = out.b;
+  } else {
+    // 关闭/基础档：逐字保留旧线性式（与同档地形一致，切档零观感割裂）
+    const t = u.uSunTint.value, tor = u.uTorchTint.value;
+    const lr = Math.max(t.r * skyL * dayLight, tor.r * blkL);
+    const lg = Math.max(t.g * skyL * dayLight, tor.g * blkL);
+    const lb = Math.max(t.b * skyL * dayLight, tor.b * blkL);
+    sr = minLight + (1 - minLight) * lr;
+    sg = minLight + (1 - minLight) * lg;
+    sb = minLight + (1 - minLight) * lb;
+    out.r = sr; out.g = sg; out.b = sb;
+  }
+  out.sky = Math.min(1, (full ? skyLevelCurve(skyL) : skyL) * dayLight);
+  out.skyL = skyL;
   out.blkL = blkL;
-  out.skyDay = Math.min(1, skyL * day);
-  out.glow = blkL * Math.max(0, 1 - out.skyDay);
   return out;
 }
 
-const _tint = { r: 1, g: 1, b: 1 };
-const _tintC = new THREE.Color();
-const _torchC = new THREE.Color(1.0, 0.82, 0.58); // 与 VoxelLight uTorchTint 同色（地形火光一致观感）
-const _glowC = new THREE.Color();
+function _level(raw) {
+  const v = raw / 15;
+  if (!Number.isFinite(v)) return 0;
+  return v > 0 ? (v < 1 ? v : 1) : 0;
+}
 
-// 单 mesh 染色：首帧把材质基色快照进 userData.entityLightBase（皮肤应用会整体替换材质，
-// 新材质无快照 → 自动按当前 color 重新快照），此后每帧 color = 基色 × 光色。
-// 受击红光等 emissive 反馈走独立通道（调用方在有临时 emissive 时跳过本函数一帧即可）。
-function _tintMesh(mesh, tint) {
-  const mat = mesh.material;
-  if (!mat || !mat.color) return;
-  let base = mat.userData.entityLightBase;
-  if (!base) base = mat.userData.entityLightBase = mat.color.clone();
-  mat.color.copy(base).multiply(_tintC.setRGB(tint.r, tint.g, tint.b));
-  if (mat.emissive) {
-    // 方块光直发光：夜晚/洞穴火把照亮实体（否则夜晚 Lambert 场景光≈0，color 调得再亮也渲染不出）。
-    // 有贴图的材质（蒙皮模型）把 emissiveMap 指向同一张贴图 → 辉光按纹素 albedo 调制，
-    // 暗部少发光、亮部多发光，皮肤纹理不被平光冲掉；纯色兜底部件无 map，走基色调制。
-    if (mat.map && mat.emissiveMap !== mat.map) mat.emissiveMap = mat.map;
-    mat.emissive.copy(_glowC.copy(_torchC).multiply(base));
-    mat.emissiveIntensity = 0.85 * tint.glow;
+const _sample = { r: 1, g: 1, b: 1, sky: 1, skyL: 1, blkL: 0 };
+const _base = new THREE.Color();
+
+// 把当前格的光写进一批材质的 uniform（去重：整只怪的部件共用同一材质，只写一次）。
+// entries 接受 Mesh / Mesh 数组 / undefined 混排；材质没有实体光照注入时走旧 CPU 染色回退
+// （渐进迁移期与调试用，正常路径不应命中）。
+export function applyEntityLight(world, sky, pos, ...entries) {
+  if (!world) return;
+  sampleEntityLight(world, sky, pos, _sample);
+  _write(_sample, entries);
+}
+
+function _write(sample, entries) {
+  for (const entry of entries) {
+    if (!entry) continue;
+    if (entry.isMesh) { _writeMesh(entry, sample); continue; }
+    if (entry.isObject3D) { entry.traverse((c) => { if (c.isMesh) _writeMesh(c, sample); }); continue; }
+    for (const mesh of entry) {
+      if (!mesh) continue;
+      if (mesh.isMesh) { _writeMesh(mesh, sample); continue; }
+      if (mesh.isObject3D) mesh.traverse((c) => { if (c.isMesh) _writeMesh(c, sample); });
+    }
   }
 }
 
-// 对若干 mesh（或 mesh 数组，数组项可为 undefined）逐帧染色。
-// world 未就绪（存档切换间隙）时跳过，保持当前颜色不动。
-export function applyEntityLight(world, sky, pos, ...entries) {
-  if (!world) return;
-  sampleEntityLight(world, sky, pos, _tint);
-  for (const entry of entries) {
-    if (!entry) continue;
-    if (entry.isMesh) { _tintMesh(entry, _tint); continue; }
-    for (const mesh of entry) {
-      if (mesh) _tintMesh(mesh, _tint);
-    }
+function _writeMesh(mesh, sample) {
+  const mat = mesh.material;
+  if (Array.isArray(mat)) { for (const m of mat) _writeMaterial(m, sample); return; }
+  _writeMaterial(mat, sample);
+}
+
+function _writeMaterial(mat, sample) {
+  if (!mat || !mat.color && !hasEntityShading(mat)) return;
+  if (hasEntityShading(mat)) {
+    writeEntityLight(mat, sample, sample.sky);
+    return;
   }
+  // 回退：把光色乘进材质基色（基色首帧快照，每帧从基色重算，不累积）
+  if (!mat.color) return;
+  let base = mat.userData.entityLightBase;
+  if (!base) base = mat.userData.entityLightBase = mat.color.clone();
+  _base.setRGB(sample.r, sample.g, sample.b);
+  mat.color.copy(base).multiply(_base);
 }

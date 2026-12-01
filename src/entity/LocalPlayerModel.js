@@ -7,9 +7,10 @@
 import * as THREE from 'three';
 import { buildParts } from './RemotePlayer.js';
 import { playerColorHue } from '../net/playerColor.js';
-import { buildHeldItemTemplate } from '../render/HeldItemMesh.js';
+import { buildHeldItemTemplate, cloneForEntity, disposeForEntity } from '../render/HeldItemMesh.js';
 import { applySkinToRig, loadActiveSkin, SKIN_STORAGE_KEY } from './PlayerSkin.js';
 import { applyEntityLight } from '../render/entityLight.js';
+import { createEntityMaterial } from '../render/light/EntityMaterial.js';
 import { HumanoidAnimator, applyHumanoidPose, applyBodyOffset } from './anim/HumanoidAnimator.js';
 
 export class LocalPlayerModel {
@@ -79,7 +80,7 @@ export class LocalPlayerModel {
       if (def.role === 'head') c = 0xe0b080;
       else if (def.role === 'body') c = color;
       else c = color.clone();
-      const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: c }));
+      const mesh = new THREE.Mesh(geo, createEntityMaterial({ color: c })); // B59 R2：统一实体材质
       if (def.pivot) {
         const pivot = new THREE.Group();
         pivot.position.set(def.pivot[0], def.pivot[1], def.pivot[2]);
@@ -127,7 +128,7 @@ export class LocalPlayerModel {
     this.group.rotation.y = player.yaw;
     // Build 22：体素光染色——火把/荧石照亮玩家本体（base+overlay，与怪物同一公式）
     if (this.game.world) {
-      applyEntityLight(this.game.world, this.game.sky, this.group.position, this.parts, this.overlayMeshes);
+      applyEntityLight(this.game.world, this.game.sky, this.group.position, this.parts, this.overlayMeshes, this.heldGroup);
     }
     applyHumanoidPose(this.joints, pose, player.pitch);
     applyBodyOffset(this.bodyRoot, pose);
@@ -145,13 +146,14 @@ export class LocalPlayerModel {
     const seq = ++this._heldSeq;
     if (this.heldGroup) {
       if (this.heldGroup.parent) this.heldGroup.parent.remove(this.heldGroup);
+      disposeForEntity(this.heldGroup); // B59 R2：实例独享材质
       this.heldGroup = null;
     }
     if (!this.heldItem) return;
     const tpl = await buildHeldItemTemplate(this.heldItem);
     if (seq !== this._heldSeq) return;
     if (!tpl) return;
-    const g = tpl.clone();
+    const g = cloneForEntity(tpl); // 独立材质：手持物按玩家所在格取光
     g.scale.set(0.26, 0.26, 0.26);
     g.position.set(0, -0.85, -0.28);
     g.rotation.set(-0.5, 0.35, 0.15);
@@ -168,6 +170,7 @@ export class LocalPlayerModel {
     this.joints = {};
     if (this.heldGroup) {
       if (this.heldGroup.parent) this.heldGroup.parent.remove(this.heldGroup);
+      disposeForEntity(this.heldGroup);
       this.heldGroup = null;
     }
   }

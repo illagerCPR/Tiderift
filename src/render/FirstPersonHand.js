@@ -10,6 +10,8 @@ import * as THREE from 'three';
 import { buildHeldItemTemplate } from './HeldItemMesh.js';
 import { loadActiveSkin, buildPartBox, partRects, overlayScaleFactor } from '../entity/PlayerSkin.js';
 import { applyEntityLight } from './entityLight.js';
+import { createEntityMaterial } from './light/EntityMaterial.js';
+import { cloneForEntity, disposeForEntity } from './HeldItemMesh.js';
 import { HandPose, HAND_BASE, HAND_BASE_ROT } from './fpHandPose.js';
 
 // 手臂盒几何常量（Build 41 收敛，测试与实现同源）：宽=4px 臂宽、长=12px 臂长、厚=4px；
@@ -39,7 +41,7 @@ export class FirstPersonHand {
     // 长轴 = Y（0.42 臂长），绕 X 转 90° 后指向 -Z，手在远端
     this.armMesh = new THREE.Mesh(
       new THREE.BoxGeometry(ARM_W, ARM_LEN, ARM_DEPTH),
-      new THREE.MeshLambertMaterial({ color: 0xe0b080 })
+      createEntityMaterial({ color: 0xe0b080 }) // B59 R2：与地形同一套光
     );
     this.armMesh.position.set(0, -0.07, 0.30);
     this.armMesh.rotation.x = Math.PI / 2 + ARM_PITCH;
@@ -94,7 +96,7 @@ export class FirstPersonHand {
     if (this.armMesh.material) this.armMesh.material.dispose();
     this.armMesh.geometry.dispose();
     this.armMesh.geometry = geo;
-    this.armMesh.material = new THREE.MeshLambertMaterial({ map: tex });
+    this.armMesh.material = createEntityMaterial({ map: tex });
     this.armMesh.position.set(0, -0.07, 0.30);
     this.armMesh.rotation.x = Math.PI / 2 + ARM_PITCH;
     this._buildArmOverlay(tex, model, w); // B46：二层皮肤（无 overlay 内容的皮肤自动不可见）
@@ -104,7 +106,7 @@ export class FirstPersonHand {
   // 透明像素由 alphaTest 丢弃（皮肤 overlay 区大面积透明，不能用透明壳直接盖）。
   _buildArmOverlay(tex, model, w) {
     const geo = buildPartBox('armR', model, { w, h: ARM_LEN, d: ARM_DEPTH }, 'overlay');
-    const mat = new THREE.MeshLambertMaterial({
+    const mat = createEntityMaterial({
       map: tex, transparent: true, alphaTest: 0.01, side: THREE.DoubleSide,
     });
     const mesh = new THREE.Mesh(geo, mat);
@@ -133,18 +135,24 @@ export class FirstPersonHand {
     this.currentName = name;
     this.pose.equip(); // B44：换手抬起动画
     const seq = ++this._buildSeq;
-    this.itemGroup.clear(); // 模板几何/材质来自共享缓存，clone 不持有独立资源，无需 dispose
+    this._clearItemGroup();
     this._syncArmVisible(); // B49：手持物品即藏空手臂（不等异步建模，切手当帧生效）
     if (!name) return;
     const tpl = await buildHeldItemTemplate(name);
     if (seq !== this._buildSeq) return; // 期间又切换了物品，丢弃旧结果
     if (tpl) {
-      const m = tpl.clone();
+      const m = cloneForEntity(tpl); // 独立材质：手持物按玩家所在格取光
       m.scale.set(0.20, 0.20, 0.20);
       this.itemGroup.add(m);
     } else {
       this.armMesh.visible = true; // 模板构建失败（未注册物品）：回退显示手臂，别让第一人称空成一片
     }
+  }
+
+  // 清空手持物挂点：几何/贴图来自共享缓存不能动，材质是 cloneForEntity 克隆出来的实例独享
+  _clearItemGroup() {
+    for (const child of [...this.itemGroup.children]) disposeForEntity(child);
+    this.itemGroup.clear();
   }
 
   // B49：手持物品时隐藏空手臂——物品模型自己占位，手臂与方块/物品叠在一起会穿模；
@@ -158,7 +166,7 @@ export class FirstPersonHand {
   resetForWorld() {
     this.currentName = undefined;
     this._buildSeq++;
-    this.itemGroup.clear();
+    this._clearItemGroup();
     this.armMesh.visible = true; // 待下一帧按实际手持物判定
   }
 
@@ -174,7 +182,7 @@ export class FirstPersonHand {
     // Build 22：体素光染色——火把/荧石照亮第一人称手臂（按玩家眼睛所在格，与怪物同一公式）
     // B46：二层袖子共用同一套染色（两个材质各自快照基色）
     if (this.game.world && this.game.player) {
-      applyEntityLight(this.game.world, this.game.sky, this.game.player.position, this.armMesh, this.armOverlay);
+      applyEntityLight(this.game.world, this.game.sky, this.game.player.position, this.armMesh, this.armOverlay, this.itemGroup);
     }
     const p = this.game.player;
     const st = this.pose.update(dt, {

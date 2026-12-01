@@ -15,6 +15,7 @@ import { villagerTradeSeed } from '../world/loot.js';
 import { audio } from '../audio/AudioEngine.js';
 import { DROP_HALF, makeShadowMesh, makeCountSprite, updateCountSprite, attachDropModel } from '../render/DropMesh.js';
 import { applyEntityLight } from '../render/entityLight.js';
+import { createEntityMaterial, cloneEntityMaterial, setEntityFlash } from '../render/light/EntityMaterial.js';
 import { raySphereHit } from '../player/Raycast.js';
 import { BLOCK_CENTER } from '../player/constants.js';
 import { blastDamage, blastKnockback, blastDir } from '../core/Explosion.js';
@@ -26,6 +27,8 @@ const SPAWN_INTERVAL = 2.5;
 const DESPAWN_DISTANCE = 80;
 
 const HIT_FLASH_DURATION = 0.25;   // 怪物受击红光持续时长（秒）
+const HURT_FLASH_COLOR = new THREE.Color(0.85, 0.05, 0.05); // 受击红光（B59 R2：材质闪光通道）
+const BURN_FLASH_COLOR = new THREE.Color(1.0, 0.27, 0.0);  // 燃烧火光
 const HEALTH_BAR_FADE = 3.0;       // 怪物头顶血条淡出时长（秒）
 // 死亡动画时长唯一来源在 anim/DeathPose.js（原版 20 tick = 1s）
 const HEALTH_BAR_WIDTH = 1.0;      // 血条世界坐标宽
@@ -158,7 +161,8 @@ export class MobManager {
         });
       }
 
-      const mat = new THREE.MeshLambertMaterial({
+      // B59 R2：统一实体材质（Basic + 光模注入），替掉 Lambert——实体与地形共用同一套光
+      const mat = createEntityMaterial({
         map: tex,
         side: THREE.DoubleSide,
         alphaTest: 0.5,
@@ -657,9 +661,9 @@ export class MobManager {
     }
 
     // B44 第二轮：每只怪组装成 group → bodyRoot → 关节 pivot → mesh。
-    // 每只怪独享一份 material（emissive 是 per-mob 状态），所有部件共用同一个实例，
-    // 受击/燃烧的 emissive 才会整只一起变。
-    const matInst = mat.clone();
+    // 每只怪独享一份 material（光照/闪光状态是 per-mob），所有部件共用同一个实例，
+    // 受击/燃烧的闪光才会整只一起变（B59 R2：cloneEntityMaterial 重挂注入，Material.copy 会丢 onBeforeCompile）。
+    const matInst = cloneEntityMaterial(mat);
     const group = new THREE.Group();
     const bodyRoot = new THREE.Group();
     group.add(bodyRoot);
@@ -782,12 +786,7 @@ export class MobManager {
         const st = stepDeathAnim(mob.dyingAnim, dt);
         if (mob.bodyRoot) mob.bodyRoot.rotation.z = st.tilt;
         // 受击红光在尸体上衰减（原版 hurtTime 余辉），之后恢复正常色
-        const mm = mob.material;
-        if (mm) {
-          if (!mm.emissive) mm.emissive = new THREE.Color();
-          mm.emissive.setRGB(0.85, 0.05, 0.05);
-          mm.emissiveIntensity = st.flash * 0.9;
-        }
+        if (mob.material) setEntityFlash(mob.material, st.flash * 0.9, HURT_FLASH_COLOR);
         if (mob.healthBarSprite) mob.healthBarSprite.visible = false;
         if (st.t >= 1) {
           this._removeMobResources(mob);
@@ -804,9 +803,9 @@ export class MobManager {
       // 头部追视在 MobAnimator 里另有更快阻尼——转身期间头先到、身子后到，像活物。
       mob.displayYaw = turnToward(mob.displayYaw, mob.yaw, mob.turnRate * dt);
 
-      // 体素光染色：按怪物所在格光照（max(天光×昼夜, 方块光)）调制 material 颜色，
-      // 洞穴里变暗、火把旁带暖色；受击/死亡的 emissive 反馈走独立通道不冲突。
-      // Build 22：公式抽到 render/entityLight.js 单一来源（玩家模型共用同一套）
+      // 体素光：按怪物所在格取样（与地形同一套曲线/LUT），写进统一材质的 uniform——
+      // 洞穴里变暗、火把旁带暖色；受击/燃烧的闪光走独立通道不冲突。
+      // Build 59 R2：Lambert 已退场，公式仍是 render/entityLight.js 单一来源（玩家模型共用）
       if (mob.mesh && this.world) {
         applyEntityLight(this.world, sky, mob.mesh.position, mob.meshes);
       }
@@ -851,19 +850,17 @@ export class MobManager {
           }
         }
 
+        // 受击红光/燃烧火光走统一材质的闪光通道（B59 R2 替代 Lambert emissive）；
+        // 两个状态都不成立时必须显式清零——旧实现靠 applyEntityLight 每帧重写 emissive 兜底
         const mm = mob.material;
         if (mm) {
-          // 受击红光/燃烧火光临时覆盖 emissive；常态 emissive 由 applyEntityLight 的
-          // 方块光辉光每帧重写（Build 22），故不再无条件清零
           if (mob.hitFlash > 0) {
             mob.hitFlash -= dt;
-            if (!mm.emissive) mm.emissive = new THREE.Color();
-            mm.emissive.setRGB(0.85, 0.05, 0.05);
-            mm.emissiveIntensity = Math.max(0, mob.hitFlash / HIT_FLASH_DURATION) * 0.9;
+            setEntityFlash(mm, Math.max(0, mob.hitFlash / HIT_FLASH_DURATION) * 0.9, HURT_FLASH_COLOR);
           } else if (mob.isBurning) {
-            if (!mm.emissive) mm.emissive = new THREE.Color();
-            mm.emissive.setRGB(1.0, 0.27, 0.0);
-            mm.emissiveIntensity = 0.5;
+            setEntityFlash(mm, 0.5, BURN_FLASH_COLOR);
+          } else {
+            setEntityFlash(mm, 0);
           }
         }
       }
@@ -1120,7 +1117,7 @@ export class MobManager {
         // 兜底：模板构建失败（未知物品）→ 半透明灰小方块，避免隐形
         const fb = new THREE.Mesh(
           new THREE.BoxGeometry(1, 1, 1),
-          new THREE.MeshLambertMaterial({ color: 0x999999, transparent: true, opacity: 0.75 })
+          createEntityMaterial({ color: 0x999999, transparent: true, opacity: 0.75 })
         );
         inner.add(fb);
       }
@@ -1212,6 +1209,8 @@ export class MobManager {
       // 渲染：自旋 + 触地正弦浮动 + 阴影贴片跟随地面
       if (drop.mesh) {
         drop.mesh.position.copy(drop.position);
+        // B59 R2：掉落物也吃同一套光（此前是常亮 heldMaterial，夜里比地面还亮）
+        applyEntityLight(this.world, null, drop.position, drop.inner);
         if (drop.inner) {
           drop.spin += dt * 2.2;
           drop.inner.rotation.y = drop.spin;

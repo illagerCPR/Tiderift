@@ -9,6 +9,7 @@ import { ItemRegistry } from '../core/ItemRegistry.js';
 import { SVGTextures } from './SVGTextures.js';
 import { BlockSVGDefinitions } from '../blocks/BlockDefs.js';
 import { ItemSVGDefinitions } from '../items/ItemDefs.js';
+import { createEntityMaterial, cloneEntityMaterial } from './light/EntityMaterial.js';
 
 const cache = new Map(); // name -> Promise<THREE.Group|null> 模板（内部 mesh 尺寸归一为 1，挂载方自行缩放）
 
@@ -53,12 +54,12 @@ async function svgTexture(svg) {
   return r && r.tex;
 }
 
-// 手持物材质：白天吃场景光照保留立体感，夜晚用低强度自发光保证可见（MC 手持物同样不会全黑）
+// 手持物材质（B59 R2）：统一实体材质——与地形/怪物/玩家同一套光，
+// 不再用 emissive 补可见度（夜里靠同一套 lightmap 自然变暗，和持物者手臂亮度一致）
 // alphaTest：透明像素不渲染（挤出几何对透明像素本就不生成面，双保险）；DoubleSide 兜底绕向误差
 function heldMaterial(tex) {
-  return new THREE.MeshLambertMaterial({
+  return createEntityMaterial({
     map: tex, side: THREE.DoubleSide,
-    emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.35,
     alphaTest: 0.5,
   });
 }
@@ -121,7 +122,7 @@ async function buildBlockTemplate(name, def) {
     console.warn(`[HeldItemMesh] 方块 ${name} 找不到贴图 SVG(${t.side})，使用兜底纯色`);
     const fb = getFallbackTexture();
     const group = new THREE.Group();
-    const mat = new THREE.MeshLambertMaterial({ map: fb, side: THREE.DoubleSide });
+    const mat = createEntityMaterial({ map: fb, side: THREE.DoubleSide });
     group.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mat));
     return group;
   }
@@ -174,6 +175,33 @@ export async function buildHeldItemTemplate(name) {
     cache.set(name, p);
   }
   return cache.get(name);
+}
+
+// 克隆模板供某个实体实例使用：几何/贴图仍共享，材质换成独立副本——
+// 光照 uniform 是 per-material，直接 tpl.clone() 会让所有实例共用一份光（串光）。
+// Material.copy 不复制 onBeforeCompile，必须走 cloneEntityMaterial 重新挂注入。
+export function cloneForEntity(tpl) {
+  if (!tpl) return null;
+  const c = tpl.clone(true);
+  c.traverse((o) => {
+    if (!o.isMesh || !o.material) return;
+    // 方块模板是六面独立材质（material 为数组），物品/挤出模型是单材质
+    o.material = Array.isArray(o.material)
+      ? o.material.map((m) => cloneEntityMaterial(m))
+      : cloneEntityMaterial(o.material);
+  });
+  return c;
+}
+
+// 释放某实例克隆出来的材质（几何/贴图来自共享缓存，不能动）。
+// 与 cloneForEntity 成对：谁 clone 谁 dispose，否则换手持物/玩家离场会漏材质。
+export function disposeForEntity(root) {
+  if (!root) return;
+  root.traverse((o) => {
+    if (!o.isMesh || !o.material) return;
+    if (Array.isArray(o.material)) for (const m of o.material) m.dispose();
+    else o.material.dispose();
+  });
 }
 
 // 供测试/重置使用（正常不调用：缓存总量受注册数约束）
