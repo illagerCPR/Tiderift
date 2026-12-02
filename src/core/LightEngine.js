@@ -2,6 +2,7 @@
 // 光照是纯客户端视觉数据，不进存档、不进联机协议；由方块数据可完全重算
 import { CHUNK_SIZE, CHUNK_HEIGHT } from './Chunk.js';
 import { BlockRegistry } from './BlockRegistry.js';
+import { colorIndexOf, mixIndexOf } from './BlockLightColor.js';
 
 const DIRS = [
   [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]
@@ -12,16 +13,21 @@ export class LightEngine {
   constructor(world) {
     this.world = world;
     this._op = new Uint8Array(256); // 不透明度 LUT：0 透光 / 1 半透（水、树叶等）/ 15 完全遮挡
+    // 彩色方块光开关（B60）：关闭时 BFS 完全走旧路径、Chunk.lightColor 永不分配
+    this.coloredLight = false;
   }
 
   _refreshLUT() {
     const op = this._op;
     const lt = this._lt || (this._lt = new Uint8Array(256)); // 光源 LUT：def.light>=13 的发光值
+    const ct = this._ct || (this._ct = new Uint8Array(256)); // 色号 LUT：光源 → 调色板项
     lt[0] = 0;
+    ct[0] = 0;
     for (let id = 1; id < 256; id++) {
       const def = BlockRegistry.getById(id);
       op[id] = def && !def.transparent && !def.fluid ? 15 : def ? 1 : 0;
       lt[id] = def && def.light >= 13 ? def.light : 0;
+      ct[id] = colorIndexOf(def);
     }
   }
 
@@ -69,16 +75,37 @@ export class LightEngine {
     c.dirty = true;
   }
 
+  // 彩色方块光色号（B60）：与 _getBlockL 同构，只在开关打开时被调用
+  _getBlockC(gx, gy, gz) {
+    if (gy < 0 || gy >= CHUNK_HEIGHT) return 0;
+    const c = this._chunkAt(gx, gz);
+    if (!c || !c.hasLight) return 0;
+    return c.getBlockLightColor(gx - c.cx * CHUNK_SIZE, gy, gz - c.cz * CHUNK_SIZE);
+  }
+
+  _setBlockC(gx, gy, gz, v) {
+    const c = this._chunkAt(gx, gz);
+    if (!c || !c.hasLight) return;
+    const lx = gx - c.cx * CHUNK_SIZE, lz = gz - c.cz * CHUNK_SIZE;
+    if (c.getBlockLightColor(lx, gy, lz) === v) return;
+    c.setBlockLightColor(lx, gy, lz, v);
+    c.dirty = true;
+  }
+
   // BFS 泛洪填充：从队列各格向外传播（channel 0=天光 1=方块光）
+  // B60：方块光通道在 coloredLight 打开时同步携带色号——色相随亮度传播、不随距离衰减，
+  // 同一格只保留「当前最强源」的色相；同强度多源竞争时按调色板近似混合。
   _flood(channel, qx, qy, qz) {
     const op = this._op;
     const world = this.world;
+    const colored = channel === 1 && this.coloredLight;
     let head = 0;
     while (head < qx.length) {
       const x = qx[head], y = qy[head], z = qz[head];
       head++;
       const lvl = channel === 0 ? this._getSky(x, y, z) : this._getBlockL(x, y, z);
       if (lvl <= 1) continue; // 1 已无法向外传播（可能也被 removal 清过）
+      const srcColor = colored ? this._getBlockC(x, y, z) : 0;
       for (let d = 0; d < 6; d++) {
         const nx = x + DIRS[d][0], ny = y + DIRS[d][1], nz = z + DIRS[d][2];
         if (ny < 0 || ny >= CHUNK_HEIGHT) continue;
@@ -90,9 +117,20 @@ export class LightEngine {
           : lvl - 1 - nop;
         if (target <= 0) continue;
         const cur = channel === 0 ? this._getSky(nx, ny, nz) : this._getBlockL(nx, ny, nz);
-        if (cur >= target) continue;
-        if (channel === 0) this._setSky(nx, ny, nz, target);
-        else this._setBlockL(nx, ny, nz, target);
+        if (cur >= target) {
+          // 同强度多源竞争：两色混合（不重新入队，避免振荡）
+          if (colored && srcColor && cur === target) {
+            const oc = this._getBlockC(nx, ny, nz);
+            if (oc !== srcColor) this._setBlockC(nx, ny, nz, mixIndexOf(oc, srcColor));
+          }
+          continue;
+        }
+        if (channel === 0) {
+          this._setSky(nx, ny, nz, target);
+        } else {
+          this._setBlockL(nx, ny, nz, target);
+          if (colored && srcColor) this._setBlockC(nx, ny, nz, srcColor);
+        }
         qx.push(nx); qy.push(ny); qz.push(nz);
       }
     }
@@ -102,8 +140,13 @@ export class LightEngine {
   _remove(channel, sx, sy, sz, startLevel) {
     const op = this._op;
     const world = this.world;
-    if (channel === 0) this._setSky(sx, sy, sz, 0);
-    else this._setBlockL(sx, sy, sz, 0);
+    const colored = channel === 1 && this.coloredLight;
+    if (channel === 0) {
+      this._setSky(sx, sy, sz, 0);
+    } else {
+      this._setBlockL(sx, sy, sz, 0);
+      if (colored) this._setBlockC(sx, sy, sz, 0);
+    }
     const qx = [sx], qy = [sy], qz = [sz], ql = [startLevel];
     const fx = [], fy = [], fz = [];
     let head = 0;
@@ -123,8 +166,12 @@ export class LightEngine {
         }
         if (nl < lvl) {
           // 由本格传播而来 → 清除并继续移除
-          if (channel === 0) this._setSky(nx, ny, nz, 0);
-          else this._setBlockL(nx, ny, nz, 0);
+          if (channel === 0) {
+            this._setSky(nx, ny, nz, 0);
+          } else {
+            this._setBlockL(nx, ny, nz, 0);
+            if (colored) this._setBlockC(nx, ny, nz, 0);
+          }
           qx.push(nx); qy.push(ny); qz.push(nz); ql.push(nl);
         } else {
           // nl >= lvl：该格有更强的其他来源 → 前沿，稍后重新泛洪
@@ -143,6 +190,10 @@ export class LightEngine {
   initChunkLight(chunk) {
     this._refreshLUT();
     chunk.light.fill(0);
+    // 彩色色号数组若已分配则清零；未分配保持 null（关闭彩色的档位零内存）
+    if (chunk.lightColor) chunk.lightColor.fill(0);
+    const colored = this.coloredLight;
+    const ct = this._ct;
     const ox = chunk.cx * CHUNK_SIZE, oz = chunk.cz * CHUNK_SIZE;
     const sx = [], sy = [], sz = [];
     const bx = [], by = [], bz = [];
@@ -161,10 +212,12 @@ export class LightEngine {
       for (let z = 0; z < CHUNK_SIZE; z++) {
         for (let x = 0; x < CHUNK_SIZE; x++) {
           for (let y = 0; y < CHUNK_HEIGHT; y++) {
-            const lv = lt[blocks[(y * CHUNK_SIZE + z) * CHUNK_SIZE + x]];
+            const i = (y * CHUNK_SIZE + z) * CHUNK_SIZE + x;
+            const bid = blocks[i];
+            const lv = lt[bid];
             if (lv > 0) {
-              const i = (y * CHUNK_SIZE + z) * CHUNK_SIZE + x;
               light[i] = (light[i] & 0xf0) | lv;
+              if (colored) chunk.setBlockLightColor(x, y, z, ct[bid]);
               bx.push(ox + x); by.push(y); bz.push(oz + z);
             }
           }
@@ -206,6 +259,7 @@ export class LightEngine {
           const def = BlockRegistry.getById(id);
           if (def && def.light >= 13) {
             light[i] = (light[i] & 0xf0) | (def.light & 15);
+            if (colored) chunk.setBlockLightColor(x, y, z, ct[id]);
             bx.push(ox + x); by.push(y); bz.push(oz + z);
           }
         }
@@ -268,10 +322,12 @@ export class LightEngine {
     }
     if (newDef && newDef.light >= 13) {
       chunk.setBlockLight(lx, gy, lz, newDef.light); // 新光源
+      if (this.coloredLight) chunk.setBlockLightColor(lx, gy, lz, this._ct[newId]);
       this._flood(1, [gx], [gy], [gz]);
     } else if (newOp < oldOp) {
       // 挖开：清格后由 6 邻居重新流入
       chunk.setBlockLight(lx, gy, lz, 0);
+      if (this.coloredLight) chunk.setBlockLightColor(lx, gy, lz, 0);
       const bx = [], by = [], bz = [];
       for (let d = 0; d < 6; d++) {
         bx.push(gx + DIRS[d][0]); by.push(gy + DIRS[d][1]); bz.push(gz + DIRS[d][2]);

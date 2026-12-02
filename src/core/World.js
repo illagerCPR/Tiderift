@@ -347,6 +347,24 @@ export class World {
     return c.getBlockLight(gx - cx * CHUNK_SIZE, gy, gz - cz * CHUNK_SIZE);
   }
 
+  // 方块光色号（B60 彩色方块光）：0 = 未染色；未加载区块同样回落 0
+  getBlockLightColor(gx, gy, gz) {
+    if (gy < 0 || gy >= CHUNK_HEIGHT) return 0;
+    const cx = Math.floor(gx / CHUNK_SIZE);
+    const cz = Math.floor(gz / CHUNK_SIZE);
+    const c = this.getChunk(cx, cz);
+    if (!c || !c.hasLight) return 0;
+    return c.getBlockLightColor(gx - cx * CHUNK_SIZE, gy, gz - cz * CHUNK_SIZE);
+  }
+
+  // 彩色方块光开关（B60）：由 Game 按 gfxCapabilities 在启动/切档时写入
+  setColoredLight(on) {
+    this.lightEngine.coloredLight = !!on;
+    if (on) return;
+    // 关闭时释放已有色号数组，回到零内存
+    for (const c of this.chunks.values()) c.lightColor = null;
+  }
+
   // 全部区块标记脏（视频设置改平滑光照/AO 后重建网格用）
   markAllDirty() {
     for (const [, c] of this.chunks) c.dirty = true;
