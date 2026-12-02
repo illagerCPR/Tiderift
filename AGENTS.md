@@ -128,6 +128,7 @@ agent-browser（实测 0.35.2，`npm i -g agent-browser`）是本项目的**第�
 - **材质**：solid/water 是 builder 上的**共享 MeshBasicMaterial**（`applyVoxelLight` 注入 onBeforeCompile）。**勿改回 Lambert**（场景方向光/环境光会把洞穴再次照亮），**勿改回每区块新建材质**（泄漏 + uniform 失联）。发光方块 light mesh 保持全亮 Basic，**不乘 AO/voxelLight**。
 - **B59 起的两档口径**（`uLightMode`）：完整档先查 `Lightmap` 的 16×16 曲线 LUT 再做 max（`LightingModel.js` 是唯一真相，含 `GFX_TIERS` 能力表）；关闭/基础档走**逐字保留的旧线性式**（画面必须逐像素不变）。改亮度曲线的唯一入口是 `LightingModel.skyLevelCurve / blockLevelCurve`，别在 shader 里另写一份。
 - **实体**：全部走 `src/render/light/EntityMaterial.js`（Basic + 同源注入），`entityLight.js` 只做采样。`Material.copy()` **不复制 `onBeforeCompile`**，克隆必须走 `cloneEntityMaterial()`；方块手持物模板的 `material` 是**六面数组**。
+- **彩色方块光（B60，完整档专属）**：`src/core/BlockLightColor.js` 是调色板唯一真相（16 色，每色归一化 max=1 保亮度；色号 0 = 未染色，值等于 `uTorchTint`）。`LightEngine` 在 `coloredLight` 打开时让色号随亮度 BFS 传播（色相不随距离衰减、同强度多源按调色板近似混合），存 `Chunk.lightColor`（Uint8Array，**懒分配**，关闭档永不分配）。网格每顶点写 `aBlockColor`（Uint8×3 normalized），shader 侧 `blkTint = mix(uTorchTint, vBlockColor, uColoredLight)` —— 关彩色时逐位等于旧式。**颜色必须参与贪心合并判据**，否则合并后色相错。切开关要对已有区块重跑 `initChunkLight`（色号与亮度同一次 BFS 产生）。
 - **昼夜与方向光**：`Game.update` 每帧只更新共享 uniform（`uDayLight`/`uSunTint`/`uSunDir`），时间流逝零网格重建。完整档方向光是"太阳 + 月亮"两路 N·L（不依赖阴影开关），地形与实体系数同源；夜间 shadow 相机自动切到 `-sunDir`。
 - **注入 GLSL 的铁律**：任何在片元里用到的 `uXxx` **必须在片元头里有 `uniform` 声明**——漏了会让整块 solid/water 网格静默消失（three 只打 console.error，node 套件与 window.onerror 都看不见）。`tests/build59-sky-atmos.mjs` 有对应绊线。
 - **调色板式验收**：完整档的观感指标（晨昏 R−B、天顶/地平线亮度差、过曝率、实体/地形一致性、月光影子、水深层次）与实测值见 `docs/agent-notes/rendering-lighting.md` 的 B59 节。
@@ -236,7 +237,8 @@ agent-browser（实测 0.35.2，`npm i -g agent-browser`）是本项目的**第�
 - **Dockerfile 必须 `COPY src ./src`**：`server/room.js`/`flow.js`/`furnace.js` 直接 `import '../src/…'`，依赖闭包 33 个文件且随功能增长，逐个列举会静默漏拷。反向也成立：`src/net/NetworkManager.js` 依赖 `server/protocol.js`，builder 阶段必须拷它。
 - **runtime 阶段零 `RUN`**：`RUN` 在目标架构执行，本地无 QEMU binfmt 时 arm64 直接 `exec format error`。所有准备放 `--platform=$BUILDPLATFORM` 的 builder/deps 阶段，runtime 只用 `COPY --chown=node:node` 落地（**漏 `--chown` 会 EACCES 读不了 src**）。
 - **健康检查用 `/admin`**：`/api/status` 在开启管理口令后返回 401，不能作探针。
-- **GHCR**：`.github/workflows/docker.yml` 在 push master / push `beta-build-*` / Release published 时构建推送，PR 只构建不推送；多架构 `linux/amd64,linux/arm64`。**首次推送后需人工在包设置确认 Public**，否则匿名拉取 401。
+- **GHCR**：`.github/workflows/docker.yml` 在 push master / Release published 时构建推送，PR 只构建不推送；多架构 `linux/amd64,linux/arm64`。**首次推送后需人工在包设置确认 Public**，否则匿名拉取 401。
+- **发布触发的坑（B60 修）**：**不要**给 docker.yml 再加 `push: tags: ['beta-build-*']` —— 它与 `release: published` 的 `github.ref` 同为 `refs/tags/<tag>`，撞进同一个 `concurrency.group: docker-${{ github.ref }}` 且 `cancel-in-progress: true`，release 那条会把 tag push 那条取消，被取消的 run 计入 commit checks，发布后仓库首页显示红叉。现在镜像只由 Release published 构建一次；`beta-build-<X>` 镜像 tag 靠 metadata 的 `type=raw,value=${{ github.event.release.tag_name }},enable=${{ github.event_name == 'release' }}` 生成（`type=ref,event=tag` 已失效）。
 - 防回退细节见 `docs/agent-notes/docker.md`。
 
 ## 局域网联机（LAN 多人，阶段 0-11 已完成）

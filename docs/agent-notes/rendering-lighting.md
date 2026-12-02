@@ -199,3 +199,70 @@
 | 月光影子 A/B（>6 占比） | 4.9%（t=0.80） | > 3% |
 | 水浅/深亮度差 | 31.6% | > 10% |
 | 反射 pass | 130 calls / 535k tris（水面出画整趟省掉） | 有门控 |
+
+---
+
+## B60：彩色方块光（渲染层与数据层）
+
+### 数据流
+
+```
+方块 ID → BlockLightColor.colorIndexOf(def)  → 色号 0..15
+     ↓ LightEngine 播种（def.light >= 13 才播种，与亮度 LUT 同源）
+Chunk.lightColor（Uint8Array 65536，**懒分配**：首次写非零才 new）
+     ↓ BFS 与亮度同步传播（色相随亮度走、不随距离衰减；同强度多源竞争按调色板近似混合）
+World.getBlockLightColor(gx,gy,gz)
+     ↓
+ChunkMesh._fillColorCache → 顶点 aBlockColor（Uint8×3 normalized）
+     ↓ 平滑光照四角取「面邻 + 三样本」里 blkL>0 的格子颜色，只对有色的格求均值
+VoxelLight: blkTint = mix(uTorchTint, vBlockColor, uColoredLight)
+```
+
+### 关键约定（改前必读）
+
+- **色号 0 = 未染色**，`LIGHT_PALETTE[0]` 用 `(1.00, 0.82, 0.58)` 与 `uTorchTint` 同值 ——
+  未染色处与关闭档观感逐位一致。
+- **每色归一化到 max(r,g,b)=1**：染色只改色相，不改总亮度（亮度仍由 light 通道决定）。
+  顶点四角平均后要**重新归一化**，否则着色边缘会变暗。
+- **`mix(uTorchTint, 顶点色或兜底, uColoredLight)`**：关闭档 `uColoredLight=0` 时逐位等于旧式；
+  顶点色为 0（属性缺失/历史网格）时回落 `uTorchTint`，避免整片变黑。
+- **完整档专属**：`GFX_TIERS.coloredLight` 只有 full 为真，off/basic 恒 0 且 `lightColor` 永不分配。
+- **颜色参与贪心合并判据**（`recs.col[i] === recs.col[j]`），否则合并后色相错。
+- `World.setColoredLight(false)` 释放数组；`(true)` 对已有区块**重跑 `initChunkLight`**
+  （色号与亮度在同一次 BFS 里产生，不能只翻开关）。
+
+### 实测（同机位、封闭房间、夜晚、天花板左海晶灯右火把）
+
+| 状态 | 海晶灯侧 R−B | 火把侧 R−B | 说明 |
+|---|---|---|---|
+| 开彩色 | **−25.9** | **+42.3** | 一青一暖 |
+| 关彩色 | +11.2 | +35.6 | 都回单一暖色 |
+
+开关前后左侧平均亮度 158 → 158（染色不改总亮度）。
+关→开切换会对已有区块重跑一次光照初始化（169 区块约数秒），属预期。
+
+### 踩过的坑
+
+- **`addPortalPane` 被批量正则误伤**：给 `addCross/addFlat/addBox` 加 `blockColors` 参数时，
+  同一段 `if (voxLight) voxLight.push(...)` 在传送门薄片函数里也有，替换后引用了未定义变量，
+  运行时 `ReferenceError: blockColors is not defined` —— 由 `game-behavior` 套件抓出。
+  改这类「同一模式多处出现」的代码必须逐个确认作用域。
+- **主菜单不会因 `game.start()` 自动隐藏**：浏览器探针截图前必须手动隐藏菜单 DOM
+  （文本匹配 `单人游戏` 的那个 div），否则量到的是菜单背景而不是游戏画面。
+- **GLSL 双下划线开头是保留标识符**：`__acesFilmicLegacyToneMapping` 直接让 fragment 编译失败、
+  整屏黑屏（只在 console 里报一行 `identifiers containing two consecutive underscores`）。
+
+### 色调映射（B60 R3 的否定结论）
+
+完整档仍是 **ACESFilmic**。同机位实测三条曲线的正午天顶饱和度：
+
+| 曲线 | 天顶 RGB | 饱和度 S | 平均亮度 |
+|---|---|---|---|
+| **ACES（保留）** | (162.9, 183.5, 214.4) | **0.240** | 119.7 |
+| Khronos Neutral | (170.7, 185.3, 198.0) | 0.138 | 104.5 |
+| AgX | (161.3, 167.4, 172.4) | 0.064 | 105.1 |
+
+ACES 的 Input/Output 色域矩阵在中调**增强**饱和度，Neutral/AgX 是向中性靠拢的设计 ——
+换曲线只会让天空更灰。正午仰视发白来自太阳光晕（相机正对太阳），属物理正确现象。
+**要加深天空蓝度请改 `SkyGradient.SKY_STOPS` 色值或太阳光晕强度，不要动色调映射曲线。**
+
