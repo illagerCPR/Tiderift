@@ -214,3 +214,20 @@ Chrome 后台会节流 rAF，截图可能拿到旧帧——用 `renderer.render(
 - 物品挂点在 `itemGroup`（`group` 的子节点，`z=0.12`），与 `armMesh`（`z=0.30`）互不隶属 → 藏手臂不影响物品显示、挥动、拉弓姿态。
 - 排查假象：物品挂点比手臂**更靠近相机**（0.12 vs 0.30），贴着崖壁/树冠时只看得见物品、看不见手臂——不是"手臂没渲染"。验收要在开阔地，并且**先确认空手时手臂可见**再对比手持态。
 - 回归 `tests/build49-debug-hand.mjs` 第 ④ 组：真 `FirstPersonHand` + 假 game —— 空手/未初始化可见、手持隐藏、换回空手恢复、袖子随藏、`resetForWorld` 三项复位。
+
+### 12.4 蹲伏姿态（B62）
+
+- `HumanoidAnimator.update(dt, ctx)` 新增 `ctx.sneaking`（`true` 且**站在地上**才累积）：
+  `_crouch` 走 `damp(..., 10, dt)` 过渡（≈0.2s 到位），与 walk/sprint/air/swim/fly 六条权重同款
+  ——起蹲/站起都没有阶跃。
+- 姿态（叠加层，不覆盖别的分支）：`bodyY -= 0.22*c`（躯干下沉）、`legL += 0.62*c`、`legR -= 0.62*c`
+  （单段腿模型的"屈膝"近似，双腿反相前抬）、`bodyPitch += 0.16*c`、双臂各 +0.10*c。
+  腿抬 0.62rad 让脚净抬升约 0.14（0.75×(1−cos0.62)），抵消掉大部分下沉量，脚不会明显穿地。
+- **飞行 / 入水 / 腾空不蹲**：`grounded = onGround && !inWater && !flying`——Shift 在空中是飞行下降、
+  在水里是下潜，语义不能打架。
+- 接线：`LocalPlayerModel.update` 传 `sneaking: !!player.sneaking`；`RemotePlayer` 从状态样本
+  `_sneak` 传 `sneaking`（联机字段见下）。第一人称手臂不单独处理——相机眼高降低后手随相机一起下降。
+- 联机：`player_state` 新增可选 `sneak` 0/1。服务端 `Room.onPlayerState` 清洗（`!!msg.sneak`）并原样广播，
+  `RemotePlayer.applyState` 存进样本缓冲、插值段取 `b.sneak`。**不升 `PROTOCOL_VERSION`**，
+  旧客户端/旧服务器缺字段按 false 处理（与 B44 的 `sprint` 同款）。
+- 回归 `tests/build62-sneak.mjs` ①②：权重收敛/姿态符号/站起回落/三种不蹲语境。

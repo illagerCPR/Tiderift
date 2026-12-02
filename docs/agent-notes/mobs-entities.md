@@ -171,3 +171,25 @@
 - **不要改回"目标方向 + 侧偏"的斜向绕行**：长墙贴墙走时目标方向会随位置漂移，按目标方向算出的侧边会周期性翻转（实测 1.4s 抖一次、永远绕不过长墙）；轴向切向只由"哪根轴被挡"决定，稳定。
 - 村民逃跑分支的跳速也统一为 `MOB_JUMP_VELOCITY`（同一"1 格台阶上不去"问题）；悬浮怪不跳，蜘蛛的攀爬分支不变。
 - **回归 `tests/build57-polish.mjs` ④**：真实 `Mob + EntityPhysics` 仿真——平地到达、1 格高台上到 65、2 格挡墙绕过（全程 `maxY` 不高于地面，即没有原地起跳硬顶）、1×1 两格柱绕过、同场景两遍确定性一致。
+
+## B62 · 创造/旁观玩家不再是索敌目标
+
+- 旧实现（B20 ④）只在**选新目标**处门控：`const playerTargetable = !player.creative && !player.spectator`。
+  玩家从生存切创造时，怪物已经写入的 `mob.target = player` / `aiState = 'chase'` **不会被释放**——
+  "目标未丢失且距离未超 1.5 倍侦测" 使退出条件不成立，于是继续追；苦力怕的引爆分支
+  `this.target === player` 照旧成立，会继续炸地形。
+- 修法分两层（都要有，别只留一层）：
+  1. **同帧事件层**：`Player.setMode` 里 `onModeChange(mode, prev)` 回调 → `Game` 注册 →
+     `MobManager.clearHostileTargets(player)`（清 `target` / `aiState='idle'` / `aggro` / 苦力怕 `fuseTimer`）。
+     按钮按下的那一帧就生效，不必等下一次 AI 选敌。
+  2. **每帧兜底**：`Mob.update` 通用敌对分支里，`!playerTargetable && this.target === player` 时当场释放
+     `target/aiState/aggro/fuseTimer`（联机远端、脚本改模式等不经 `setMode` 的路径也覆盖）。
+- **Boss 也必须处理**（旧版完全没看 creative/spectator，会一直以玩家为圆心环绕/齐射/俯冲）：
+  - `DragonAI`：`playerTargetable` 为假时**不进 dive/perch 攻击、不咬**；切模式瞬间若正在 dive，
+    直接收回 circle（`dragonPhase` 对齐当前位置，避免回绕突进）。
+  - `WitherAI`：不可索敌时原地悬停（`velocity` 只留轻微浮沉），不环绕、不齐射、不咬；
+    若还在 `rise` 开场升空，直接落到 `hover` 待机。
+  - `StormColossusAI`：`rise` 开场照常完成，其余阶段原地悬停并清 `colossusSlamT/colossusCrashed`。
+- 潜影贝（`updateShulker`）与铁傀儡（`updateGuardianAI`）原本就带创造/旁观判定，不用改。
+- 回归 `tests/build62-mob-target.mjs`（16 断言）：旧目标释放 / 苦力怕引信 / 管理器即时清理不影响别的目标 /
+  三个 Boss 不俯冲不齐射 / **生存玩家对照**（防止把索敌整体关掉）。

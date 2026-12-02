@@ -161,6 +161,15 @@ agent-browser（实测 0.35.2，`npm i -g agent-browser`）是本项目的**第�
 - 水中物理：`inWater` 由 `Game._updateWaterState(dt)` 根据眼睛位置方块 `def.fluid && fluidType==='water'` 判定；水中重力 -8、阻力 0.8、水平速度上限 ~4.3；Space 上浮、Shift 下潜（逻辑在 `Game.update()` 中而非 Physics）。
 - 氧气/溺水（B30 起原版口径，`src/core/AirSupply.js` 纯函数，node 可测）：`airTicks` 语义=原版 tick（20 tick/s），满氧 300 = **15 秒**，逐帧按 `dt*20` 折算（帧率无关）；耗尽后 `drownTimer` 每 1 秒扣 2 血；出水约 0.5 秒回满。勿改回逐帧 -1（60fps 下只有 5 秒）。
 - Hud 顶部 `airBar` 显示剩余氧气（仅 `inWater && airTicks<300` 时渲染；气泡公式 `(airTicks/300)*10` 以 300 为满）。
+- **蹲伏（B62，类原版）**：唯一维护点是 `Game._updateSneaking(dt)`（每帧、移动分支之前）。
+  进入条件＝按住 Shift ∧ `!flying` ∧ `!spectator` ∧ `onGround` ∧ `!bodyInWater`（飞行时 Shift 是下降、水里是下潜）。
+  `Player.setSneaking(on)` 只翻 `sneaking` + `height`（1.8↔1.5）；**`eyeHeight` 不在那里改**，每帧
+  `_updateSneaking` 做指数过渡（1.62↔1.27，≈0.2s），相机不跳变。移速 ×0.3 且禁疾跑（实测 60 帧：站 5.6 / 蹲 1.68 格）。
+  站起前 `_canStandUp()` 用 `Physics.isBlockedAt(..., PLAYER_HEIGHT)` 检查头顶，放不下就保持蹲。
+  所有"从眼睛出发"的位置**必须读 `player.eyeHeight`**（相机、`_frameRay`、入水判定、箭矢/施法起点、观战相机）；
+  所有"玩家 AABB 高度"**必须读 `player.height`**（MagicSystem 落点、投射物命中、放置重叠、传送落点）。
+  **潜行防坠边（R3）** 在 `Physics.moveAxis` 末尾：无碰撞的水平位移后若 `hasSupportBelow()` 为假则撤销本次位移并清该轴速度；
+  只对玩家生效（怪物无 `sneaking`），起跳后 `onGround=false` 可以正常跳出去。细节与坑见 `docs/agent-notes/movement.md`。
 
 ### 食物与饥饿
 
@@ -306,6 +315,8 @@ LAN 联机阶段 0-11 已全部完成（`https://github.com/illagerCPR/Tiderift.
 
 **Build 58 · 教程与成就 + 创造栏行距修复（已交付，2026-12-01）**：三项。**① 教程系统**（`src/core/Tutorial.js` 12 章：基础 10 + 额外内容 2；条件 DSL 渐进解锁、单向一次性；`src/ui/GuideScreen.js` 手册 + `H` 键/暂停菜单入口；**不解读世界观**，只写操作与门槛，回归网用禁用词绊线）。**② 成就系统**（`src/core/Achievements.js` 19 项：基础 14 + 工业 2 + 魔法 2 + 双开 1；达成时右上角横幅 + `audio.achievement()`，同帧多项经 `core/NoticeQueue.js` 排队；手册「成就」页未达成显示 `???`）。两者进度进存档 `progress` 字段（`SaveSystem.normalizeSaveData` / `SaveTransfer.sanitizeSaveData` 双净化；`_composeSwitchLoadData` 透传防换维清零），**联机会话级、零协议面**；额外内容闸口走 `ExtraContent.isContentEnabled`（关闭的世界不显示不判定）。**③ 创造栏行距**：固定高度 grid 未设 `align-content`，初值 `normal` 等同 `stretch`，内容不足一屏时剩余高度被均摊进 auto 行轨道（3 行时行距 104.66px，正确 44+2=46px）；修法 `align-content: start` + `scrollbar-gutter: stable`。回归网 `tests/build58-tutorial.mjs` / `build58-achievements.mjs` / `build58-inventory-gap.mjs`。防回退见 `docs/agent-notes/progress.md`（含 CSS 陷阱一节）。
 
+**Build 62 · 六项体验修复（已交付，2026-12-02）**：① 创造/旁观玩家不再是索敌目标（`Player.setMode` 的 `onModeChange` → `MobManager.clearHostileTargets` 同帧清理 + `Mob.update` 每帧兜底；三个 Boss AI 各自回中立态）② 命令面板「教程与成就」解锁/锁定（**锁定＝冻结**，不是单纯清空——见 `progress.md` §十一）③ 创造模式右键工作台改走 3×3 工作台形态（`InventoryScreen.render` 的 `craftSize===3` 分支排在模式分流之前）④ 主界面移除副标题与键位块、皮肤按钮改 T 恤图样 ⑤ 左 Shift 蹲伏（状态/移速/眼高/蹲姿动画/1.5 碰撞高度/站起检查/联机 `sneak` 字段）**+ R3 潜行防坠边** ⑥ favicon 换 16×16 像素水方块（SVG + 32px PNG）。回归网 `tests/build62-mob-target.mjs` / `build62-progress-lock.mjs` / `build62-sneak.mjs` / `build62-ui.mjs`；防回退见 `mobs-entities.md`（B62 节）、`progress.md`（§十一）、`animation.md`（§12.4）、`movement.md`（新文档）、`ui-misc.md`（B62 节）。
+
 ## 批次备忘索引（按需必读，防回退）
 
 本文件只保留每轮会话必需内容；各批次踩坑备忘已按主题搬到 `docs/agent-notes/`（原文搬移未改写）。**改动对应子系统前必须先读对应文件**；新批次备忘写入对应主题文件并同步更新下表，禁止直接追加到本文件（全局级陷阱除外）。
@@ -320,10 +331,11 @@ LAN 联机阶段 0-11 已全部完成（`https://github.com/illagerCPR/Tiderift.
 | `docs/agent-notes/gitlab-pages.md` | B57 GitLab Pages 流水线（pages 作业形状/产物 `public/` 与 `base:'./'` 的关系/默认分支部署/仓库文本禁写环境细节） | 改动 `.gitlab-ci.yml`、Pages 产物目录或构建命令时 |
 | `docs/agent-notes/dimensions-portals.md` | 维度基建/下界/末地/天域/联机同步、传送门、下界优化、末地完善（龙/末地城）、天域叙事基石（批次 A）、天域群风与众生（批次 B）、天域守誓巨像（批次 C）、天域复潮（批次 D） | 维度、传送门、下界/末地、换维联机、天域内容注册/i18n 审计/气流与免摔落/Boss AI/复潮档案 |
 | `docs/agent-notes/survival-items.md` | P0 燧石/打火石/黑曜石、P1 挖掘/盔甲/经验、P2 床/掷眼、P3 桶/弓/耕种、B27 床/门/活板门形制（状态 ID 家族/shape AABB/睡眠体验）、B30 水中上岸助推 + 氧气原版口径、B42 自动跳跃设置门控（只对玩家/怪物恒开/水中助推不受控）、B48 开门 `passable` 可通行 + 小台阶 0.6 + TNT 激活/引信/爆炸/表现 | 生存机制、工具/盔甲/食物、合成/掉落、门/床形制与碰撞、开门通行、游泳/氧气、自动跳跃与台阶抬升、TNT |
-| `docs/agent-notes/mobs-entities.md` | 怪物系统总备忘、受击反馈、被动动物/末影人、阶段 7 建模、阶段 8 朝向贴图、B57 敌对生物局部寻路（1 格台阶跳速 9/2 格挡墙轴向绕行/宽体采样/卡住换边） | 怪物/生物/AI/建模、实体物理 |
+| `docs/agent-notes/mobs-entities.md` | 怪物系统总备忘、受击反馈、被动动物/末影人、阶段 7 建模、阶段 8 朝向贴图、B57 敌对生物局部寻路（1 格台阶跳速 9/2 格挡墙轴向绕行/宽体采样/卡住换边）、B62 创造/旁观玩家不再是索敌目标（旧目标当场释放/Boss 各自回中立态） | 怪物/生物/AI/建模、实体物理 |
 | `docs/agent-notes/rendering-lighting.md` | 光照视觉增强（反射/云影/泛光/体积光）、阶段 9 材质重绘、Idea-3B-② 网格 Worker、B28 方块材质（定向面/多面纠偏/状态家族）、B29 方块图标等轴三面（BlockIcon 统一入口）、B39 U-1 实体方块贪心合并（判据/`aUvTile`/`fract` 图集平铺/`uAtlasSpan`）、B40 贪心合并 u/v 轴写反导致贴图拉伸的修复与 Worker 质量开关下发、B41 皮肤六面纠偏 + legacy 64×32 镜像补位 + 第一人称手臂长轴/UV/朝向、B49 渲染统计口径（`info.autoReset=false` + 帧首 `resetStats()`，多 pass 累计） | 渲染、光照视觉、材质、后处理、网格构建、方块贴图、皮肤 UV、UI 图标链、区块几何与 UV |
 | `docs/agent-notes/multiplayer.md` | 阶段 5 插值/鉴权、阶段 6 手持物/掉落物/观战、阶段 10 3D 手持/快捷栏/归属锁/多账号、阶段 11 挥动联动/头顶快捷栏/白名单权限/抖动、Idea-3C 玩家档案、Idea-4A 房间开关、B30 轮 5 服务端打磨（落盘节流/回放打包/协议版本/限速扩档/皮肤代理加固/心跳活读/入口防御）、B36 F-1 漏斗与容器搬运（服务器权威节拍`flowSweep`/两条同步路径分界 `container_deny`/漏斗索引两端同构/64 上限与 `flowEnabled``flowIntervalMs`）、B36 F-2 熔炉进出料与生产链（熔炉账本与快照/`FURNACE_SET` 权威进度/客户端只显示/漏斗进出料路由/挖毁散落）、B38 L1 玩家列表数据通道（`player_state.rtt` 透传 + `_roster` 名单）、B38 L2 消息速率统计（`server/stats.js` + `sendTo` 单漏斗 + `/api/stats` + 面板折线）、B38 L3 私聊与队伍（`CHAT.ch` 分流 + `TEAM_*`/`TEAMS` 会话级队伍）、B48 TNT 联机口径（`tnt_primed` 走 block_set / 引信各端本地 / 爆炸改动走 `BLOCK_SET_BATCH`） | 联机协议、插值、掉落物、管理面板、玩家档案、房间开关、落盘与回放、握手版本、容器与漏斗搬运、消息速率统计 |
-| `docs/agent-notes/ui-misc.md` | CubeWorld 改造（改名/全景/粒子/物品重绘/视频设置）、JEI 伴随面板、命令面板、UI 子系统、Idea-3A 音频底座、B29 更名 Tiderift 落地 + 创造栏技术性方块过滤、B30 轮 6 光标层归一（CursorOverlay）与世界输入门控、B30 轮 8 步 8 鼠标交互域迁出（InteractionController + 点击消费协议）、B41 灵魂出窍相机（位姿 override/lookTarget/区块锚点与身体区块常驻）与皮肤来源链（crossOrigin/镜像候选）、B42 命令面板三段式布局与设置面板更名/自动跳跃行、B43 单人存档导出/导入（gzip 信封/净化红线/跨版本拒绝/菜单接线）、B45 盔甲槽空槽纹样（有物品即隐藏、`slotBackdrop` 单一入口）、B49 F3 调试信息屏（无背景框/标签恒英文/10Hz 节流/InfoBar 让位/渲染统计帧首清零）、B57 创造栏固定高度（页签切换不跳动）与回响条/翅翼去重叠 | 菜单/设置（原视频设置）、粒子、UI 界面、作弊面板、命令面板布局、灵魂出窍、皮肤面板、音频、更名引用面、创造物品栏、鼠标交互域（点击消费协议）、存档导出/导入、物品栏槽位底纹 |
+| `docs/agent-notes/ui-misc.md` | B62 工作台形态 / 主界面精简 / 网页图标 + CubeWorld 改造（改名/全景/粒子/物品重绘/视频设置）、JEI 伴随面板、命令面板、UI 子系统、Idea-3A 音频底座、B29 更名 Tiderift 落地 + 创造栏技术性方块过滤、B30 轮 6 光标层归一（CursorOverlay）与世界输入门控、B30 轮 8 步 8 鼠标交互域迁出（InteractionController + 点击消费协议）、B41 灵魂出窍相机（位姿 override/lookTarget/区块锚点与身体区块常驻）与皮肤来源链（crossOrigin/镜像候选）、B42 命令面板三段式布局与设置面板更名/自动跳跃行、B43 单人存档导出/导入（gzip 信封/净化红线/跨版本拒绝/菜单接线）、B45 盔甲槽空槽纹样（有物品即隐藏、`slotBackdrop` 单一入口）、B49 F3 调试信息屏（无背景框/标签恒英文/10Hz 节流/InfoBar 让位/渲染统计帧首清零）、B57 创造栏固定高度（页签切换不跳动）与回响条/翅翼去重叠 | 菜单/设置（原视频设置）、粒子、UI 界面、作弊面板、命令面板布局、灵魂出窍、皮肤面板、音频、更名引用面、创造物品栏、鼠标交互域（点击消费协议）、存档导出/导入、物品栏槽位底纹 |
+| `docs/agent-notes/movement.md` | B62 蹲伏（`_updateSneaking` 状态机/移速 ×0.3/眼高与 AABB 高度口径/潜行防坠边/站立空间检查） | 改动 `Physics.collide|moveAxis`、`Player.eyeHeight|height|setSneaking`、`Game._updateSneaking`、任何"从眼睛出发"或"玩家 AABB 高度"的代码时 |
 | `docs/agent-notes/progress.md` | B58 教程与成就（章节/成就定义表与条件 DSL、事件接线表、`progress` 存档字段与换维透传、额外内容闸口、横幅队列与音效、手册界面生命周期、固定高度 grid 的 `align-content` 陷阱） | 改 Tutorial/Achievements/ProgressState/ProgressSystem/GuideScreen/NoticeBanner/NoticeQueue、进度存档或创造栏网格布局时 |
 | `docs/agent-notes/journal.md` | B34 A 四界游记（探索揭图/遗迹发现/碑文回看/个人与房间共享标记） | 改动 Journal/JournalScreen/N 键、共享标记协议、房间账本或 `roomSnapshot` 时 |
 | `docs/agent-notes/waymarks.md` | B34 B 旧航路修复（三阶段航标修复/航标芯方块/下一座航路导航/房间权威进度） | 改动 Waymarks/WaymarkScreen、航标协议、`StructureManager.waymarkTowerAt`/`nextTowerFrom` 或修复流程时 |
@@ -331,6 +343,6 @@ LAN 联机阶段 0-11 已全部完成（`https://github.com/illagerCPR/Tiderift.
 | `docs/agent-notes/blueprints.md` | B35 E 建筑蓝图与材料清单（描述式模型/RLE 规范形式/只读已加载区块的捕获/预览资源释放/材料统计口径/`blueprint_*` 房间账本与限速） | 改动 Blueprints/GhostPreview/BlueprintScreen、`blueprint_*` 协议、蓝图快照或材料统计时 |
 | `docs/agent-notes/phenomena.md` | B37 G 局部潮候与稀有景象（四维窗口与 60 秒预兆/观测累计与一次性纪念/粒子表现与开关/红线与接线点） | 改动 `Phenomena`/`PhenomenaView`、`Journal` 的 `phenomena` 桶、`tide_plaque` 方块或潮候音效时 |
 | `docs/agent-notes/ruins.md` | B35 D 可动手解开的遗迹（三种机关机制与判定口径/键与锚点推导/轮询节流与目标集扫描/`ruin_*` 房间账本与领取去重/奖励三件套与蓝图生成/结构密度调参） | 改动 Ruins.js、三种机关结构几何、`ruin_*` 协议、遗迹奖励或游记里的遗迹状态时 |
-| `docs/agent-notes/animation.md` | B44 动作系统：第一轮玩家（HumanoidAnimator 相位=位移积分/五状态权重/落地包络/符号约定、bodyRoot、第一人称 HandPose、`player_state.sprint`）+ 第二轮怪物骨架（按 part 拆几何/pivot 规则/六种体型模板/装配陷阱/追视与攻击受击）+ B45 转身平滑（`displayYaw` 期望/渲染朝向分离、`YawTurn.turnToward`、逐类型 turnRate）+ B46 第一人称手臂二层皮肤（overlay UV 区域/共享 `overlayScaleFactor`/alphaTest/换肤释放）+ B47 类原版死亡动画（`DeathPose` 侧倒 sqrt 缓动/bodyRoot.rotation.z/去缩放自旋淡出）+ 飞行前倾过渡（`_flyLean` 阻尼/帧率无关） | 改动 `HumanoidAnimator`/`fpHandPose`/`RemotePlayer`/`LocalPlayerModel`/`FirstPersonHand`/`MobRig`/`MobAnimator`/`YawTurn`/`PlayerSkin`、动手臂腿部躯干姿态或皮肤分层、改 `player_state`、怪物装配或转身朝向时 |
+| `docs/agent-notes/animation.md` | B62 蹲伏姿态（crouch 权重/躯干下沉与屈腿/三种不蹲语境/联机 sneak）+ B44 动作系统：第一轮玩家（HumanoidAnimator 相位=位移积分/五状态权重/落地包络/符号约定、bodyRoot、第一人称 HandPose、`player_state.sprint`）+ 第二轮怪物骨架（按 part 拆几何/pivot 规则/六种体型模板/装配陷阱/追视与攻击受击）+ B45 转身平滑（`displayYaw` 期望/渲染朝向分离、`YawTurn.turnToward`、逐类型 turnRate）+ B46 第一人称手臂二层皮肤（overlay UV 区域/共享 `overlayScaleFactor`/alphaTest/换肤释放）+ B47 类原版死亡动画（`DeathPose` 侧倒 sqrt 缓动/bodyRoot.rotation.z/去缩放自旋淡出）+ 飞行前倾过渡（`_flyLean` 阻尼/帧率无关） | 改动 `HumanoidAnimator`/`fpHandPose`/`RemotePlayer`/`LocalPlayerModel`/`FirstPersonHand`/`MobRig`/`MobAnimator`/`YawTurn`/`PlayerSkin`、动手臂腿部躯干姿态或皮肤分层、改 `player_state`、怪物装配或转身朝向时 |
 
 历史高危 bug 快查（细节见对应主题文件）：`EntityPhysics.moveAxis` z 轴碰撞回退曾误用 `bx` 致实体瞬移（回退坐标必须取当前轴 `bc`，勿回退）；`Mob` 攻击分流用 `target.isMob` 鸭子标记而非 instanceof（HMR 双模块实例下 instanceof 失效）；`NetworkManager` 重连必须 `JOIN_ROOM { room: this.room }`（空 payload 会静默掉进 default 房，两端数据对不上）。

@@ -340,3 +340,36 @@
 - **症状**：魔法世界显示回响 HUD 时，回响条（`bottom:40px; left:calc(50% - 390px); width:170px`）右端压住快捷栏左侧的飞行翅翼图标（`left:calc(50% - 252px); width:44px`）；蓄力条（`bottom:30px`）同样重叠。
 - **修法**：回响条与蓄力条一起左移到 `calc(50% - 430px)`——右端 `50%-260`，与翅翼左缘 `50%-252` 留 8px 间距。翅翼位置不动（仍贴快捷栏左侧）。
 - 绊线：`tests/build57-polish.mjs` ② 断言两处 `-430px`、翅翼 `-252px`、旧 `-390px` 不再出现，并按下式复算间隔 8px。
+
+## B62 · 工作台形态 / 主界面精简 / 网页图标
+
+### 一、创造模式右键工作台（③）
+
+- 症状：创造档右键工作台，弹出的是创造物品栏的分类页签（且停在上次的「生存物品栏」页），3×3 合成格根本看不到。
+- 根因：`InteractionController` 调的是 `inventoryScreen.show(3)`，但 `InventoryScreen.render()` 只按
+  `player.creative` 分流 → 走 `renderCreative()`（页签壳），`craftSize` 只在生存布局里被使用。
+- 修法：把「工作台形态」提成独立状态——`render()` 先判 `if (this.craftSize === 3) { this.renderSurvival(); return; }`，
+  **排在创造/生存分流之前**。E 键打开的 `show(2)` 仍按模式分流（创造=分类栏，且保留上次页签）。
+- 验收：创造档右键工作台 → 标题「工作台」+ 3×3 + 27 背包 + 9 快捷栏、无分类页签；
+  E 打开仍是创造栏。回归 `tests/build62-ui.mjs` ①（断言分支顺序，不只是"存在这个分支"）。
+
+### 二、主界面精简（④）
+
+- 移除两处文案：`_renderMain` 的副标题「JavaScript 版 3D 沙盒游戏」与底部三行键位指导块。
+  键位说明由手册「基础操作」章（`core/Tutorial.js` 的 `basics`）承载，删掉不丢信息。
+- 布局补偿：按钮组加 `margin-top: 42px`，删掉原来用来顶住键位块的 `2vh` 占位之外的东西后仍保持视觉居中。
+- 皮肤入口图样：`personIconDataUri()`（小人）→ 新增 `shirtIconDataUri()`（16×16 像素 T 恤：躯干 + 两袖 + 领口）。
+  `personIconDataUri` 保留不删（外部/旧引用不悬空），主菜单改引 `shirtIconDataUri`。
+- **别把版本号弄丢**：主界面左下角 `Tiderift Beta Build X` 与右下角 LAN 状态组件都挂在 `document.body`，
+  不在 `this.el` 里——`_renderMain` 改模板时不用管它们，但也不能把 `#lan-status-widget` 删掉。
+
+### 三、网页图标（⑥）
+
+- 旧状态：`index.html` 直接拿 `res/logo-tiderift-js-edition.png`（1237×318、61KB）当 favicon，标签栏缩成糊块。
+- 新做法：专用方形像素图标
+  - `res/favicon.svg`：16×16 像素网格（`shape-rendering="crispEdges"`），蓝色水方块（`#3460da` 底 + 亮暗噪点）
+    + 顶部白色浪花（`#eaf6ff`）+ 底部深色收边（`#14242f`）；逐行合并同色连续段写成 `<rect>`，整份 <4KB。
+  - `res/favicon-32.png`：同一点阵 2 倍放大后手写 PNG 编码（Node `zlib` + CRC32，无第三方依赖），188 字节。
+  - `index.html` 两条 `<link rel="icon">`（SVG 优先、32px PNG 兜底）。
+- **改图注意**：SVG 与 PNG 必须来自同一份点阵，否则不同浏览器/书签栏观感会不一致；
+  重新生成时优先改点阵脚本再同时导出两种格式。

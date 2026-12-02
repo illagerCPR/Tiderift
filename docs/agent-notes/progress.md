@@ -113,3 +113,21 @@
   H 打开手册两页内容与 ??? 状态；额外内容开/关两套世界的章节/成就数量（12/14 与 19）；
   换维往返与存读后进度保留；创造栏分类行距 46px。
 - 发布：`BUILD` 递增 → CI 绿 → `beta-build-<X>` Release → Pages 部署 → 线上 bundle 核验 `BUILD`。
+
+## 十一、命令面板「解锁 / 锁定」（B62）
+
+- 入口：命令面板右列「教程与成就」卡片（`cheatEnabled` 单机档专属，联机进度本就只是会话级）。
+  两组四颗按钮：解锁全部 / 锁定全部 × 教程、成就；卡片带「已解锁 n/m · 自动解锁中 / 已锁定」状态行。
+- **锁定必须是"冻结"，不能只清空**：`ProgressSystem._evaluate` 在每次事件（砍方块/合成/交易…）与 0.5s 轮询里
+  按条件补齐解锁项。只清空列表的话，下一次事件就全补回来了——锁定等于没锁。
+  实现：`progress.locked = { tutorial, achievements }`（随存档落盘，旧档缺省 false），
+  `_evaluate` 对冻结类别整段跳过；`unlockAll` 填满当前世界可见项并解冻。
+- 纯数据层（`core/ProgressState.js`）：`removeUnlock` / `clearUnlocks` / `setLocked`，
+  未知类别返回 false，非法 `locked` 值在 `normalizeProgress` 里丢弃（`'yes'`/`1` 都不算 true）。
+- 域层（`player/ProgressSystem.js`）：`isLocked(kind)` / `unlockAll(kind)` / `lockAll(kind)`，
+  **按当前世界可见项过滤**（`chapterEnabled` / `achievementEnabled`——关掉工业/魔法的世界不把对应章节算进总数）。
+- UI（`ui/CommandPanel.js`）：`_refreshProgress()` 打开面板与每次操作后刷新；`_setProgress` 调域层方法并推
+  `noticeBanner`（「已解锁全部教程」/「已锁定全部成就」）；手册开着时由域层 `refreshIfVisible()` 重绘
+  （未解锁条目回到「??? + 解锁提示」）。
+- 回归 `tests/build62-progress-lock.mjs`（24 断言）：默认值/往返/旧档兼容/非法值，
+  以及**冻结后条件已满足也不再自动解锁**这条分水岭。
