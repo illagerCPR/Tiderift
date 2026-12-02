@@ -138,10 +138,8 @@ export class DebugScreen {
     if (p.gliding) out.push('gliding');
     if (p.dead) out.push('dead');
     if (game.spectating) out.push('spectating');
-    if (game.controls) {
-      if (game.controls.isSprinting()) out.push('sprinting');
-      if (game.controls.isSneaking()) out.push('sneaking');
-    }
+    if (game.controls && game.controls.isSprinting()) out.push('sprinting');
+    if (p.sneaking) out.push('sneaking'); // B62：显示实际蹲伏状态（不是按键态）
     return out;
   }
 

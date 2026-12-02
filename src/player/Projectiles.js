@@ -18,7 +18,6 @@
 import * as THREE from 'three';
 import { BlockRegistry } from '../core/BlockRegistry.js';
 import { ringPoints } from '../world/structures/stronghold.js';
-import { PLAYER_EYE_HEIGHT } from './constants.js';
 import { audio } from '../audio/AudioEngine.js';
 import { t } from '../i18n/index.js';
 
@@ -57,7 +56,7 @@ export class Projectiles {
         new THREE.SphereGeometry(0.12, 8, 8),
         new THREE.MeshBasicMaterial({ color: 0x66ffcc })
       );
-      mesh.position.set(p.x, p.y + PLAYER_EYE_HEIGHT, p.z);
+      mesh.position.set(p.x, p.y + p.eyeHeight, p.z); // B62：蹲伏视高
       g.renderer.scene.add(mesh);
       g.eyeFlight = { mesh, dir: new THREE.Vector3(dx, 6, dz).normalize(), t: 0, total: 2.5 };
     }
@@ -88,7 +87,7 @@ export class Projectiles {
     const dir = new THREE.Vector3();
     g.renderer.camera.getWorldDirection(dir);
     const start = g.player.position.clone();
-    start.y += PLAYER_EYE_HEIGHT;
+    start.y += g.player.eyeHeight; // B62：蹲伏时箭矢从降低后的眼位射出
     start.addScaledVector(dir, 0.6);
     this.ensureArrowAssets();
     const mesh = new THREE.Mesh(arrowGeo, arrowMat);
@@ -260,7 +259,7 @@ export class Projectiles {
       // 命中本地玩家：水平 0.6 格半径 + 身高 1.8 线段距离（AABB 近似）
       const p = g.player;
       if (p && !p.dead && !p.spectator && !p.creative) {
-        const clampedY = Math.max(0, Math.min(1.8, s.pos.y - p.position.y));
+        const clampedY = Math.max(0, Math.min(p.height, s.pos.y - p.position.y)); // B62：蹲伏 AABB 高度
         const dx = s.pos.x - p.position.x, dz = s.pos.z - p.position.z;
         const dy = s.pos.y - (p.position.y + clampedY);
         if (dx * dx + dz * dz < 0.36 && dy * dy < 0.09) {

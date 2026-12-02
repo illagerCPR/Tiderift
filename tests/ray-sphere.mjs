@@ -135,7 +135,9 @@ function srcOf(path) { return readFileSync(new URL(path, import.meta.url), 'utf-
     'Game._findRemoteByRay 改调共享纯函数（球心 rp.group.position、半径 0.5）');
   ok(gameSrc.includes('const t = raySphereHit(') && gameSrc.includes('if (t < 0 || t > bestDist) continue;'),
     'Game 侧保留「取最近者」语义（bestDist 过滤）');
-  ok(gameSrc.includes('if (hy < c.y || hy > c.y + 1.8) continue;'), 'Game 侧保留 1.8 身高区间判定');
+  // B62：身高区间改读 player.height（蹲伏 1.5 / 站立 1.8），不再硬编码 1.8
+  ok(gameSrc.includes('if (hy < c.y || hy > c.y + this.player.height) continue;'),
+    'Game 侧保留身高区间判定（读 player.height，B62 起含蹲伏）');
   ok(!gameSrc.includes('Math.sqrt(disc)'), 'Game.js 内已无第二份球体判别式');
   ok(!gameSrc.includes('0.5 * 0.5'), 'Game.js 内已无内联半径平方（0.5 * 0.5）');
 }
@@ -144,7 +146,8 @@ function srcOf(path) { return readFileSync(new URL(path, import.meta.url), 'utf-
 {
   const fake = Object.create(Game.prototype); // 只借原型方法，不实例化（无需 DOM/WebGL）
   fake.frame = 7;
-  fake.player = { position: { x: 1, y: 64, z: -3 } };
+  // B62：眼高改读 player.eyeHeight（蹲伏 1.27 / 站立 1.62）
+  fake.player = { position: { x: 1, y: 64, z: -3 }, eyeHeight: PLAYER_EYE_HEIGHT };
   fake.renderer = { camera: { getWorldDirection: (v) => v.set(0, 0, -1) } };
   const a = fake._frameRay();
   ok(near(a.origin.x, 1, 0) && near(a.origin.y, 64 + PLAYER_EYE_HEIGHT, 0) && near(a.origin.z, -3, 0),
@@ -161,7 +164,9 @@ function srcOf(path) { return readFileSync(new URL(path, import.meta.url), 'utf-
   const gameSrc = srcOf('../src/player/Game.js');
   const icSrc = srcOf('../src/player/InteractionController.js'); // 轮 8 步 8：鼠标交互域已迁出 Game
   ok((gameSrc.match(/this\._frameRay\(\)/g) || []).length + (icSrc.match(/g\._frameRay\(\)/g) || []).length >= 4, '帧射线被 updateRaycast / 远端玩家 / 怪物攻击 / 村民交互四处消费');
-  ok(gameSrc.includes('cache.origin.y += PLAYER_EYE_HEIGHT;'), '帧射线起点与眼高常量同源');
+  // B62：射线起点跟随实际眼高（蹲伏时下降），不再直接加站立常量
+  ok(gameSrc.includes('cache.origin.y += this.player.eyeHeight;'),
+    '帧射线起点与 player.eyeHeight 同源（B62 起含蹲伏）');
   ok(gameSrc.split('_anyInputBlockingUI() {').length === 2, 'F11 阻断 UI 清单只有一处定义');
   ok((gameSrc.match(/this\._anyInputBlockingUI\(\)/g) || []).length + (icSrc.match(/g\._anyInputBlockingUI\(\)/g) || []).length >= 4, 'F11 清单被四处调用点消费');
 }

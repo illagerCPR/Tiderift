@@ -53,6 +53,16 @@ export function updateDragonAI(mob, dt, player, mobManager) {
   }
   mob.dragonTimer -= dt;
 
+  // Build 62：创造/旁观玩家不是索敌目标——不俯冲、不咬（盘旋与栖息回血照常）。
+  // 切模式的瞬间若正在俯冲，直接收回到盘旋，免得继续朝玩家撞过去。
+  const playerTargetable = !player.creative && !player.spectator;
+  if (!playerTargetable && mob.dragonState === 'dive') {
+    mob.dragonState = 'circle';
+    mob.dragonPhase = Math.atan2(mob.position.z, mob.position.x);
+    mob.dragonTimer = DIVE_INTERVAL;
+    mob.dragonDiveTarget = null;
+  }
+
   // 俯冲接触判定与攻击（dive 与 circle 通用：距离内就咬）
   const distToPlayer = mob.position.distanceTo(player.position);
 
@@ -67,7 +77,7 @@ export function updateDragonAI(mob, dt, player, mobManager) {
     mob.velocity.y = (dy / d) * sp;
     mob.velocity.z = (dz / d) * sp;
     mob.yaw = Math.atan2(dx / d, dz / d);
-    if (distToPlayer < mob.attackRange && mob.attackCooldown <= 0) {
+    if (playerTargetable && distToPlayer < mob.attackRange && mob.attackCooldown <= 0) {
       mob.attack(player);
       mob.attackCooldown = 1.0;
     }
@@ -119,7 +129,7 @@ export function updateDragonAI(mob, dt, player, mobManager) {
     }
   }
   // 周期到 → 向玩家俯冲（仅玩家在主岛附近时，防拉扯到外岛）
-  if (mob.dragonTimer <= 0 && distToPlayer < 80) {
+  if (playerTargetable && mob.dragonTimer <= 0 && distToPlayer < 80) {
     mob.dragonState = 'dive';
     mob.dragonDiveTarget = player.position.clone().add(
       new THREE.Vector3(player.velocity.x * 0.5, 0, player.velocity.z * 0.5)
@@ -142,7 +152,7 @@ export function updateDragonAI(mob, dt, player, mobManager) {
   mob.yaw = Math.atan2(dx / dh, dz / dh);
 
   // 盘旋中贴脸也咬
-  if (distToPlayer < mob.attackRange && mob.attackCooldown <= 0) {
+  if (playerTargetable && distToPlayer < mob.attackRange && mob.attackCooldown <= 0) {
     mob.attack(player);
     mob.attackCooldown = 1.0;
   }

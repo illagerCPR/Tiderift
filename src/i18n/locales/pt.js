@@ -904,6 +904,15 @@ export const pt = {
   // ── B58：教程手册（章节文本 + 界面文案）──
   '手册': 'Manual',
   '教程': 'Tutorial',
+  // Build 62：命令面板教程/成就解锁与锁定（占位符 {label} / {n} / {m}）
+  '教程与成就': 'Tutoriais e conquistas',
+  '解锁全部{label}': 'Desbloquear tudo: {label}',
+  '锁定全部{label}': 'Bloquear tudo: {label}',
+  '已解锁 {n}/{m}': 'Desbloqueado {n}/{m}',
+  '自动解锁中': 'Desbloqueio automático',
+  '已锁定（不再自动解锁）': 'Bloqueado (sem desbloqueio automático)',
+  '已解锁全部{label}': 'Todos os {label} desbloqueados',
+  '已锁定全部{label}': 'Todos os {label} bloqueados',
   '成就': 'Conquistas',
   '未解锁': 'Bloqueado',
   '成就达成': 'Conquista alcançada',

@@ -59,6 +59,7 @@ export class HumanoidAnimator {
     this._swim = 0;       // 游泳权重 0..1
     this._fly = 0;        // 飞行/旁观权重 0..1
     this._flyLean = 0;    // 飞行前倾强度 0..1（B47：速度经阻尼，起停有过渡）
+    this._crouch = 0;     // B62：蹲伏权重 0..1（潜行时躯干下沉 + 屈腿 + 前倾）
     this._landT = 0;      // 落地缓冲剩余时间
     this._landImpact = 0; // 落地冲击 0.25..1（由落地前的竖直速度决定）
     this._mineAmp = 0;
@@ -79,6 +80,7 @@ export class HumanoidAnimator {
   get swimWeight() { return this._swim; }
   get flyWeight() { return this._fly; }
   get flyLean() { return this._flyLean; }
+  get crouchWeight() { return this._crouch; }
   get mineAmp() { return this._mineAmp; }
   get landing() { return this._landT > 0 ? Math.sin(Math.PI * (1 - this._landT / LAND_DURATION)) * this._landImpact : 0; }
 
@@ -92,6 +94,7 @@ export class HumanoidAnimator {
     const inWater = !!ctx.inWater;
     const flying = !!ctx.flying;
     const sprinting = !!ctx.sprinting;
+    const sneaking = !!ctx.sneaking;
 
     this._t += dt;
     this._speed = speed;
@@ -116,6 +119,8 @@ export class HumanoidAnimator {
     // B47 飞行前倾强度：速度是"输入直给"的（创造飞行一按 W 就 12m/s），直接映射会让
     // 身体瞬间趴下去、松手瞬间弹回；这里再套一层指数趋近做加速/减速过渡。
     this._flyLean = damp(this._flyLean, flying ? clamp(speed / FLY_LEAN_REF, 0, 1) : 0, FLY_LEAN_RATE, dt);
+    // B62：蹲伏权重走阻尼（起蹲/站起无阶跃）；飞行/游泳时不蹲（Shift 在那两种状态另有含义）
+    this._crouch = damp(this._crouch, (sneaking && grounded) ? 1 : 0, 10, dt);
 
     // 相位：地面按位移、水中按时间（划水节奏与速度弱相关）、飞行只做轻微摆动
     if (grounded) {
@@ -196,6 +201,18 @@ export class HumanoidAnimator {
       p.legL -= 0.08 * f;
       p.legR -= 0.08 * f;
       p.bodyY += Math.sin(this._t * 2) * 0.02 * f;
+    }
+
+    // ── 蹲伏（B62，类原版潜行姿态）：躯干下沉 + 双腿前抬（单段腿模型的屈膝近似）
+    //    + 前倾；腿抬升约 0.75*(1-cos0.62)≈0.14 恰好抵消大部分下沉量，脚不穿地。 ──
+    if (this._crouch > 0.001) {
+      const c = this._crouch;
+      p.bodyY -= 0.22 * c;
+      p.legL += 0.62 * c;
+      p.legR -= 0.62 * c;
+      p.bodyPitch += 0.16 * c;
+      p.armL += 0.10 * c;
+      p.armR += 0.10 * c;
     }
 
     // ── 落地缓冲：下蹲 + 前倾 + 轻微外展（包络 sin，无阶跃） ─────────────────

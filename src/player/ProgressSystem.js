@@ -8,9 +8,10 @@ import { t } from '../i18n/index.js';
 import {
   createProgress, normalizeProgress, serializeProgress,
   bumpCounter, bumpMap, markDim, markFlag, addUnlock, collectIds,
+  clearUnlocks, setLocked,
 } from '../core/ProgressState.js';
-import { TUTORIAL_CHAPTERS, evaluateChapters } from '../core/Tutorial.js';
-import { ACHIEVEMENTS, evaluateAchievements } from '../core/Achievements.js';
+import { TUTORIAL_CHAPTERS, evaluateChapters, chapterEnabled } from '../core/Tutorial.js';
+import { ACHIEVEMENTS, evaluateAchievements, achievementEnabled } from '../core/Achievements.js';
 
 const POLL_INTERVAL = 0.5; // 秒：维度/世界标记轮询节流（事件驱动的计数器不走这里）
 
@@ -122,6 +123,40 @@ export class ProgressSystem {
     this._evaluate(false);
   }
 
+  // ── 命令面板（Build 62）：全解锁 / 锁定（纯数据操作，UI 由 CommandPanel 负责）──
+  // 解锁全部：把当前世界可见的 id 全部塞进解锁集合，并解除冻结。
+  // 锁定：清空该类别已解锁项并冻结，此后事件/轮询不再自动解锁，直到再次「解锁全部」。
+  isLocked(kind) {
+    const key = kind === 'achievements' ? 'achievements' : 'tutorial';
+    return !!(this.state.locked && this.state.locked[key] === true);
+  }
+
+  unlockAll(kind) {
+    const key = kind === 'achievements' ? 'achievements' : 'tutorial';
+    const extras = this.game.world ? this.game.world.extraContent : null;
+    const defs = key === 'achievements' ? ACHIEVEMENTS : TUTORIAL_CHAPTERS;
+    let total = 0;
+    for (const def of defs) {
+      const enabled = key === 'achievements'
+        ? achievementEnabled(def, extras)
+        : chapterEnabled(def, extras);
+      if (!enabled) continue;
+      total++;
+      addUnlock(this.state, key, def.id);
+    }
+    setLocked(this.state, key, false);
+    if (this.game.guideScreen) this.game.guideScreen.refreshIfVisible();
+    return { kind: key, total, unlocked: this.state[key].length, locked: false };
+  }
+
+  lockAll(kind) {
+    const key = kind === 'achievements' ? 'achievements' : 'tutorial';
+    const removed = clearUnlocks(this.state, key);
+    setLocked(this.state, key, true);
+    if (this.game.guideScreen) this.game.guideScreen.refreshIfVisible();
+    return { kind: key, total: 0, unlocked: 0, removed, locked: true };
+  }
+
   // ── 结算：章节 + 成就（同一次快照求值，顺序固定）──
   _evaluate(silent) {
     const g = this.game;
@@ -131,18 +166,24 @@ export class ProgressSystem {
     const extras = world.extraContent;
 
     let changed = false;
-    const chapters = evaluateChapters(TUTORIAL_CHAPTERS, snap, this.state.tutorial, extras);
-    for (const ch of chapters) {
-      if (!addUnlock(this.state, 'tutorial', ch.id)) continue;
-      changed = true;
-      if (!silent) this._emitChapter(ch);
+    // Build 62：被命令面板「锁定」（冻结）的类别跳过自动解锁——否则锁定完下一次
+    // 事件/轮询就按已满足的条件全部补回来，锁定等于没锁。
+    if (!this.isLocked('tutorial')) {
+      const chapters = evaluateChapters(TUTORIAL_CHAPTERS, snap, this.state.tutorial, extras);
+      for (const ch of chapters) {
+        if (!addUnlock(this.state, 'tutorial', ch.id)) continue;
+        changed = true;
+        if (!silent) this._emitChapter(ch);
+      }
     }
 
-    const achievements = evaluateAchievements(ACHIEVEMENTS, snap, this.state.achievements, extras);
-    for (const a of achievements) {
-      if (!addUnlock(this.state, 'achievements', a.id)) continue;
-      changed = true;
-      if (!silent) this._emitAchievement(a);
+    if (!this.isLocked('achievements')) {
+      const achievements = evaluateAchievements(ACHIEVEMENTS, snap, this.state.achievements, extras);
+      for (const a of achievements) {
+        if (!addUnlock(this.state, 'achievements', a.id)) continue;
+        changed = true;
+        if (!silent) this._emitAchievement(a);
+      }
     }
 
     if (changed && g.guideScreen) g.guideScreen.refreshIfVisible();

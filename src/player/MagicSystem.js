@@ -17,7 +17,6 @@ import {
 } from '../core/Magic.js';
 import { addOverload, overloadOfKey } from '../core/Industry.js';
 import { BlockRegistry } from '../core/BlockRegistry.js';
-import { PLAYER_EYE_HEIGHT } from './constants.js';
 import { t } from '../i18n/index.js';
 import { audio } from '../audio/AudioEngine.js';
 
@@ -246,7 +245,7 @@ export class MagicSystem {
     const startY = p.position.y;
     // 探针：沿视线逐 0.25 格检查，实心方块即停；并检查该点的玩家 AABB 是否可站。
     const half = 0.3;
-    const height = 1.8;
+    const height = p.height; // B62：蹲伏时按蹲高检查落点（可折进 1.5 格高的空间）
     const probe = (d) => {
       const x = p.position.x + dir.x * d;
       const y = startY + dir.y * d;
@@ -316,7 +315,7 @@ export class MagicSystem {
     const p = g.player;
     const dir = this._viewDir();
     const half = 0.3;
-    const height = 1.8;
+    const height = p.height; // B62：蹲伏时按蹲高检查落点（可折进 1.5 格高的空间）
     const probe = (d) => {
       const x = p.position.x + dir.x * d;
       const y = p.position.y + dir.y * d;
@@ -362,7 +361,7 @@ export class MagicSystem {
 
   _eyeStart() {
     const p = this.game.player;
-    return { x: p.position.x, y: p.position.y + PLAYER_EYE_HEIGHT, z: p.position.z };
+    return { x: p.position.x, y: p.position.y + p.eyeHeight, z: p.position.z }; // B62：蹲伏视高
   }
 
   // 玩家 AABB 在该位置是否无碰撞（只用实心方块判定，够用且不依赖 Physics 内部）

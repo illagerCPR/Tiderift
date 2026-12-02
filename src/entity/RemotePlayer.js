@@ -164,6 +164,7 @@ export class RemotePlayer {
       yaw: s.yaw || 0, pitch: s.pitch || 0,
       flying: !!s.flying, inWater: !!s.inWater, onGround: !!s.onGround,
       sprint: !!s.sprint, // B44：冲刺状态（旧服务器缺省 false，远端退化为普通步态）
+      sneak: !!s.sneak,   // B62：蹲伏状态（旧服务器缺省 false）
     });
     if (this._buffer.length > 40) this._buffer.shift();
     // 阶段6/10：手持物品变化时更新右臂挂载的 3D 模型；selected 槽位随状态更新
@@ -329,6 +330,7 @@ export class RemotePlayer {
       this._vy = span > 0.001 ? (b.y - a.y) / span : 0;
       this.flying = b.flying; this.inWater = b.inWater; this.onGround = b.onGround;
       this._sprint = !!b.sprint;
+      this._sneak = !!b.sneak;
 
       // 阶段6/10 自适应插值延迟：
       // ① RTT 直测可用（应用层 ping/pong 平滑值）→ 以 RTT 为主信号：目标延迟 ≈ 单向延迟(RTT/2) + 状态包缓冲
@@ -364,6 +366,7 @@ export class RemotePlayer {
       inWater: this.inWater,
       flying: this.flying,
       mine: this.mining,
+      sneaking: !!this._sneak,
     });
     applyHumanoidPose(this.joints, pose, this.pitch);
     applyBodyOffset(this.bodyRoot, pose);

@@ -9,7 +9,7 @@ import { ensureStoneStyles } from './StoneStyle.js';
 import { VERSION_LABEL } from '../version.js';
 import { t, getLocale, onLocaleChange } from '../i18n/index.js';
 import { globeIconDataUri } from './LanguageScreen.js';
-import { personIconDataUri } from './SkinScreen.js';
+import { shirtIconDataUri } from './SkinScreen.js';
 import { getLanHost, setLanHost, normalizeLanHost, lanWsUrl, probeLanServer } from '../net/lanStatus.js';
 import { normalizeExtraContent, EXTRA_IDS, EXTRA_LABEL_KEYS } from '../content/ExtraContent.js';
 import logoUrl from '../../res/logo-tiderift-js-edition.png';
@@ -193,8 +193,7 @@ export class MenuScreen {
       <img src="${logoUrl}" alt="Tiderift" style="
         width: 500px; max-width: 92vw; image-rendering: pixelated;
         filter: drop-shadow(5px 6px 0 rgba(0,0,0,0.45)); margin-bottom: 2px;" />
-      <div style="font-size: 13px; color: #ccc; margin-bottom: 3vh;">${t('JavaScript 版 3D 沙盒游戏')}</div>
-      <div style="display:flex; flex-direction:column; align-items:center; gap:14px;">
+      <div style="display:flex; flex-direction:column; align-items:center; gap:14px; margin-top: 42px;">
         <button id="menu-single" class="cw-stone-btn" style="width:400px; height:52px; font-size:18px;">${t('单人游戏')}</button>
         <button id="menu-lan" class="cw-stone-btn" style="width:400px; height:52px; font-size:18px;">${t('局域网游戏')}</button>
         <div style="display:flex; gap:10px; align-items:center; margin-top:10px;">
@@ -204,14 +203,10 @@ export class MenuScreen {
             background-image:url('${globeIconDataUri()}');"></button>
           <button id="skin-btn" class="cw-stone-btn" title="${t('皮肤')}" aria-label="${t('皮肤')}" style="
             width:38px; height:38px; padding:0; background-size:70%; background-repeat:no-repeat; background-position:center;
-            background-image:url('${personIconDataUri()}');"></button>
+            background-image:url('${shirtIconDataUri()}');"></button>
         </div>
       </div>
-      <div style="font-size: 11px; color: #aaa; text-align: center; line-height: 1.7; margin-top: 4vh;">
-        ${t('WASD 移动 / 空格 跳跃 / 双击空格 飞行(创造) / Shift 下蹲')}<br/>
-        ${t('鼠标左键 破坏 / 右键 放置 / E 打开背包 / ESC 暂停 / C 命令面板(需启用)')}<br/>
-        ${t('滚轮 切换物品 / 1-9 快捷栏 / F5 切换视角 / F6 手动保存')}
-      </div>
+      <div style="height: 2vh;"></div>
       <div id="lan-status-widget" style="
         position: absolute; right: 12px; bottom: 8px; z-index: 60;
         display: flex; align-items: center; gap: 8px;

@@ -122,6 +122,7 @@ export class LocalPlayerModel {
       inWater: !!player.bodyInWater,
       flying: player.flying,
       mine: mining,
+      sneaking: !!player.sneaking,
     });
     if (!this.group.visible) return;
     this.group.position.copy(player.position);

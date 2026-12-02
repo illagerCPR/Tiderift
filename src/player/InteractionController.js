@@ -571,7 +571,7 @@ export class InteractionController {
           // 检查是否会与玩家重叠（H1 修复：守卫只对可放置方块生效，非方块手持物不被吞）
           const px = g.player.position.x, py = g.player.position.y, pz = g.player.position.z;
           if (placeX >= Math.floor(px - 0.3) && placeX <= Math.floor(px + 0.3) &&
-              placeY >= Math.floor(py) && placeY <= Math.floor(py + 1.8) &&
+              placeY >= Math.floor(py) && placeY <= Math.floor(py + g.player.height) && // B62：蹲伏 AABB
               placeZ >= Math.floor(pz - 0.3) && placeZ <= Math.floor(pz + 0.3)) {
             return CLICK_ABORT; // 放置邻格与玩家重叠：未消费
           }

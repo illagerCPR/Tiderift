@@ -41,7 +41,10 @@ for (const p of jsFiles) {
 
 const indexHtml = srcOf('../index.html');
 ok(indexHtml.includes('<title>Tiderift</title>'), 'index.html 标题为 Tiderift');
-ok(indexHtml.includes('res/logo-tiderift-js-edition.png'), 'index.html favicon 指向新 logo');
+// B62：favicon 换专用方形像素图标（横版 logo 缩到 16px 只剩糊块）
+ok(indexHtml.includes('res/favicon.svg') && indexHtml.includes('res/favicon-32.png'),
+  'index.html favicon 指向 B62 专用图标（SVG + PNG 兜底）');
+ok(!indexHtml.includes('href="./res/logo-tiderift-js-edition.png"'), 'index.html 不再拿横版 logo 当图标');
 const menuSrc = srcOf('../src/ui/MenuScreen.js');
 ok(menuSrc.includes("logo-tiderift-js-edition.png"), 'MenuScreen 引用新 logo');
 ok(menuSrc.includes('alt="Tiderift"'), 'MenuScreen logo alt 为 Tiderift');

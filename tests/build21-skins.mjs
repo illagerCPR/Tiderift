@@ -155,12 +155,13 @@ function noOverlap(a, b) {
   const menu = srcOf('../src/ui/MenuScreen.js');
   ok(menu.includes('id="skin-btn"') && menu.includes('skinScreen.show()'),
     '主菜单皮肤入口（多语言按钮右侧挂载点）');
-  ok(menu.includes("background-image:url('${personIconDataUri()}')"), '皮肤按钮用小人图标');
+  // B62：图样由"小人"改为 T 恤（用户口径：皮肤按钮显示衣服）
+  ok(menu.includes("background-image:url('${shirtIconDataUri()}')"), '皮肤按钮用 T 恤图样（B62）');
   const main = srcOf('../src/main.js');
   ok(main.includes('new SkinScreen(game)') && main.includes('menu.skinScreen = skinScreen'),
     'main.js 构造 SkinScreen 并挂主菜单');
-  ok(menu.includes("import { personIconDataUri } from './SkinScreen.js';"),
-    'MenuScreen 引入皮肤图标');
+  ok(menu.includes("import { shirtIconDataUri } from './SkinScreen.js';"),
+    'MenuScreen 引入 T 恤图标（B62）');
   // RemotePlayer 皮肤预接口（M2 联机接线用）
   const rp = srcOf('../src/entity/RemotePlayer.js');
   ok(rp.includes('applySkinFromImage(img, model') && rp.includes('applySkinToRig'),

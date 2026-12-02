@@ -25,7 +25,10 @@ import { CROP_MAX_STAGE, isCropId, cropStageOf, cropIdAtStage, isHydrated, cropH
 import { Controls } from './Controls.js';
 import { Inventory } from './Inventory.js';
 import { Raycast, raySphereHit } from './Raycast.js';
-import { PLAYER_EYE_HEIGHT, BLOCK_CENTER, MOVE_SPEED_FLYING, MOVE_SPEED_SURVIVAL, MOVE_SPEED_CREATIVE } from './constants.js';
+import {
+  PLAYER_EYE_HEIGHT, PLAYER_SNEAK_EYE_HEIGHT, PLAYER_HEIGHT,
+  BLOCK_CENTER, MOVE_SPEED_FLYING, MOVE_SPEED_SURVIVAL, MOVE_SPEED_CREATIVE,
+} from './constants.js';
 import { Hotbar, setSvgMaps } from '../ui/Hotbar.js';
 import { Hud } from '../ui/Hud.js';
 import { InfoBar } from '../ui/InfoBar.js';
@@ -542,11 +545,19 @@ export class Game {
     this.player.invulnerable = 0;
     this.player.clearEffects();
     this.player.viewMode = 0; // Build 20 ⑤：视角回落第一人称（Player 跨存档共享）
+    // B62：蹲伏状态跨存档复位（Player 是共享实例；眼高/碰撞高度跟着回落站立）
+    this.player.setSneaking(false);
+    this.player.eyeHeight = PLAYER_EYE_HEIGHT;
     this.playerModel.update(0, this.player, false, false); // 第三人称模型同步隐藏
     // 受击红屏：所有调用 player.hurt(amount, ..., true) 的源都触发
     this.player.onHurt = (amount, source) => {
       if (this.hud) this.hud.flashDamage(amount);
       audio.hurt(amount); // 受击音（与红屏同源触发）
+    };
+    // Build 62：切创造/旁观时立刻放掉怪物已锁定的索敌目标（Mob AI 每帧也有兜底，
+    // 这里保证"按下按钮的那一帧"就生效；mobManager 在 start 后段才创建，延迟求值）
+    this.player.onModeChange = () => {
+      if (this.mobManager) this.mobManager.clearHostileTargets(this.player);
     };
     // 死亡屏的统一入口仍由 updateSurvival 末段处理，这里不重设 onDeath
     this.raycast = new Raycast(this.world);
@@ -1119,10 +1130,35 @@ export class Game {
     requestAnimationFrame(() => this.loop(token));
   };
 
+  // Build 62：蹲伏维护（类原版口径）
+  //   条件 = 按住 Shift ∧ 非飞行 ∧ 非旁观 ∧ 落地 ∧ 非游泳；
+  //   站起时头顶放不下 1.8 身高就保持蹲（避免站进方块）。
+  //   碰撞高度即时切换（Physics 当帧读 entity.height），眼高走指数过渡（相机不跳变）。
+  _updateSneaking(dt) {
+    const p = this.player;
+    if (!p) return;
+    let want = !!this.controls.isSneaking() &&
+      !p.flying && !p.spectator && p.onGround && !p.bodyInWater;
+    if (!want && p.sneaking && !this._canStandUp()) want = true; // 头顶不够高：站不起来
+    if (want !== p.sneaking) p.setSneaking(want);
+    const targetEye = want ? PLAYER_SNEAK_EYE_HEIGHT : PLAYER_EYE_HEIGHT;
+    const k = 1 - Math.exp(-14 * Math.max(0, dt)); // 帧率无关，≈0.2s 到位
+    p.eyeHeight += (targetEye - p.eyeHeight) * k;
+    if (Math.abs(p.eyeHeight - targetEye) < 0.002) p.eyeHeight = targetEye;
+  }
+
+  // 站起空间检查：把 AABB 取站立身高，看是否与固体方块相交（蹲着钻洞时用）
+  _canStandUp() {
+    const p = this.player;
+    if (!p || p.height >= PLAYER_HEIGHT - 1e-6) return true;
+    if (!this.physics) return true;
+    return !this.physics.isBlockedAt(p.position.x, p.position.y, p.position.z, 0.3, PLAYER_HEIGHT);
+  }
+
   // 检测眼睛位置是否在水里，更新 inWater / 氧气 / 溺水
   _updateWaterState(dt) {
     const p = this.player;
-    const eyeY = p.position.y + PLAYER_EYE_HEIGHT;
+    const eyeY = p.position.y + p.eyeHeight; // B62：蹲伏时按实际眼高判定入水
     const bx = Math.floor(p.position.x);
     const by = Math.floor(eyeY);
     const bz = Math.floor(p.position.z);
@@ -1707,6 +1743,8 @@ export class Game {
     this._updateGlideFold();
     // 御风竞速：推进计时与顺序检查点判定（取消条件也在此收口）
     this._updateRace(dt);
+    // Build 62：蹲伏状态（眼高/碰撞高度/移速全部由它驱动）
+    this._updateSneaking(dt);
 
     // 受击无敌帧衰减
     if (this.player.invulnerable > 0) {
@@ -1750,8 +1788,9 @@ export class Game {
       const move = this.controls.getMoveVector();
       // 信标速度效果（Idea-2D-③）：每级 +20% 移速
       const speed = (this.player.flying ? MOVE_SPEED_FLYING : (this.player.survival ? MOVE_SPEED_SURVIVAL : MOVE_SPEED_CREATIVE))
-        * (1 + 0.2 * (this.player.getEffectLevel ? this.player.getEffectLevel('speed') : 0));
-      const sprint = this.controls.isSprinting() ? 1.3 : 1;
+        * (1 + 0.2 * (this.player.getEffectLevel ? this.player.getEffectLevel('speed') : 0))
+        * (this.player.sneaking ? 0.3 : 1); // B62：潜行 30% 移速（原版口径 4.317 → 1.295）
+      const sprint = (this.controls.isSprinting() && !this.player.sneaking) ? 1.3 : 1; // B62：蹲着不能疾跑
       
       if (this.player.flying || this.player.spectator) {
         this.player.velocity.x = move.x * speed * sprint;
@@ -2338,7 +2377,7 @@ export class Game {
     this._rayFrame = this.frame;
     const cache = this._rayCache || (this._rayCache = { origin: new THREE.Vector3(), dir: new THREE.Vector3() });
     cache.origin.copy(this.player.position);
-    cache.origin.y += PLAYER_EYE_HEIGHT;
+    cache.origin.y += this.player.eyeHeight; // B62：蹲伏时准星射线随眼高下降
     this.renderer.camera.getWorldDirection(cache.dir);
     return cache;
   }
@@ -2767,7 +2806,7 @@ export class Game {
   _cellOverlapsPlayer(x, y, z) {
     const px = this.player.position.x, py = this.player.position.y, pz = this.player.position.z;
     return x >= Math.floor(px - 0.3) && x <= Math.floor(px + 0.3) &&
-           y >= Math.floor(py) && y <= Math.floor(py + 1.8) &&
+           y >= Math.floor(py) && y <= Math.floor(py + this.player.height) &&
            z >= Math.floor(pz - 0.3) && z <= Math.floor(pz + 0.3);
   }
 
@@ -3282,7 +3321,7 @@ export class Game {
     }
     const cam = this.renderer.camera;
     cam.position.copy(this.player.position); // 已被 update() 平滑吸附到目标附近
-    cam.position.y += PLAYER_EYE_HEIGHT; // 视点高度
+    cam.position.y += rp._sneak ? PLAYER_SNEAK_EYE_HEIGHT : PLAYER_EYE_HEIGHT; // B62：跟随目标蹲伏视高
     cam.rotation.order = 'YXZ';
     cam.rotation.y = this._specSmoothed ? this._specSmoothYaw : rp.yaw;
     cam.rotation.x = this._specSmoothed ? this._specSmoothPitch : rp.pitch;
@@ -3309,7 +3348,7 @@ export class Game {
       const t = raySphereHit(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, c.x, c.y, c.z, 0.5);
       if (t < 0 || t > bestDist) continue;
       const hy = origin.y + dir.y * t;
-      if (hy < c.y || hy > c.y + 1.8) continue;
+      if (hy < c.y || hy > c.y + this.player.height) continue;
       bestDist = t;
       best = rp;
     }

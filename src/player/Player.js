@@ -1,7 +1,7 @@
 // Player.js -- 玩家实体
 import * as THREE from 'three';
 import { Raycast } from './Raycast.js';
-import { PLAYER_EYE_HEIGHT } from './constants.js';
+import { PLAYER_EYE_HEIGHT, PLAYER_SNEAK_EYE_HEIGHT, PLAYER_HEIGHT, PLAYER_SNEAK_HEIGHT } from './constants.js';
 import { ECHO_MAX } from '../content/magic/defs.js';
 
 // Build 20 ⑤：第三人称相机与眼睛的默认距离（格）；贴墙时按射线遮挡裁剪拉近
@@ -24,6 +24,11 @@ export class Player {
     this.spectator = false;
     this.survival = false;
     this.viewMode = 0; // Build 20 ⑤：0=第一人称 1=第三人称背后 2=第三人称正面（F5 循环）
+    // Build 62：蹲伏状态（Game 每帧维护）。eyeHeight 平滑过渡，height 是碰撞盒高度
+    // （Physics 逐轴碰撞读 entity.height；站起来空间不足时保持 1.5 蹲高）
+    this.sneaking = false;
+    this.eyeHeight = PLAYER_EYE_HEIGHT;
+    this.height = PLAYER_HEIGHT;
     
     // 生存属性
     this.health = 20;
@@ -126,7 +131,15 @@ export class Player {
     return true;
   }
 
+  // Build 62：蹲伏切换（只改状态与碰撞高度；眼高由 Game 每帧做平滑过渡，
+  // 避免相机在站起/蹲下的瞬间跳变）
+  setSneaking(on) {
+    this.sneaking = !!on;
+    this.height = this.sneaking ? PLAYER_SNEAK_HEIGHT : PLAYER_HEIGHT;
+  }
+
   setMode(mode) {
+    const prev = this.gamemode;
     this.gamemode = mode;
     this.creative = mode === 'creative';
     this.survival = mode === 'survival';
@@ -140,6 +153,8 @@ export class Player {
     } else {
       this.flying = false;
     }
+    // Build 62：模式变化通知（Game 注册后同帧清理怪物已锁定的索敌目标）
+    if (prev !== mode && this.onModeChange) this.onModeChange(mode, prev);
   }
 
   // 相机位姿（Game.update 每帧调用；world 供第三人称遮挡裁剪，缺省跳过裁剪）。
@@ -157,12 +172,12 @@ export class Player {
     }
     if (this.viewMode === 0) {
       this.camera.position.copy(this.position);
-      this.camera.position.y += PLAYER_EYE_HEIGHT; // 视点高度
+      this.camera.position.y += this.eyeHeight; // 视点高度（B62：蹲伏时随 eyeHeight 下降）
       this.camera.rotation.y = this.yaw;
       this.camera.rotation.x = this.pitch;
       return;
     }
-    const ex = this.position.x, ey = this.position.y + PLAYER_EYE_HEIGHT, ez = this.position.z;
+    const ex = this.position.x, ey = this.position.y + this.eyeHeight, ez = this.position.z;
     const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
     const dx = -sy * cp, dy = sp, dz = -cy * cp; // 视线方向（yaw=0 朝 -Z，pitch 正抬头）

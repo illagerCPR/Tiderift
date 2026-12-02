@@ -157,7 +157,15 @@ export class Mob extends Entity {
     } else {
       const distToPlayer = this.position.distanceTo(player.position);
       // Build 20 ④：创造/旁观玩家不成为任何索敌目标（同原版——怪物不以创造玩家为敌）
+      // Build 62：旧实现只挡住"选新目标"，已 chase 的 this.target 仍指着玩家 →
+      // 切创造后怪物继续追、苦力怕还会引爆拆地形。这里当场释放旧目标。
       const playerTargetable = !player.creative && !player.spectator;
+      if (!playerTargetable && this.target === player) {
+        this.target = null;
+        this.aiState = 'idle';
+        this.aggro = false;
+        this.fuseTimer = 0;
+      }
 
       // 敌对目标选择：玩家与村民（仅僵尸/骷髅，苦力怕/蜘蛛限玩家——防自爆拆村）取最近
       let target = null;

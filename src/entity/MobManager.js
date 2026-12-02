@@ -758,6 +758,24 @@ export class MobManager {
     mob.healthBarTex.needsUpdate = true;
   }
 
+  // Build 62：玩家切到创造/旁观时立即释放所有已锁定的索敌目标。
+  // 同帧生效（不必等下一次 AI 选敌），并掐掉苦力怕已点燃的引信——否则它会照旧拆地形。
+  clearHostileTargets(player) {
+    if (!player) return;
+    for (const mob of this.mobs) {
+      if (!mob || mob.dead) continue;
+      if (mob.target === player) {
+        mob.target = null;
+        mob.aiState = 'idle';
+      }
+      if (mob.aggro) {
+        mob.aggro = false;
+        mob.aggroTimer = 0;
+      }
+      if (mob.typeName === 'creeper') mob.fuseTimer = 0;
+    }
+  }
+
   // 更新所有怪物
   update(dt, player, sky) {
     this._playerPos = player ? player.position : null; // A-②：怪物音效距离衰减用

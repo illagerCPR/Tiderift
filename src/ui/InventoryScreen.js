@@ -162,6 +162,13 @@ export class InventoryScreen {
   }
 
   render() {
+    // Build 62：工作台形态（craftSize=3）优先于游戏模式——右键工作台在创造档也必须
+    // 看到 3×3 工作台界面。旧实现只按 player.creative 分流，创造档永远落到分类页签，
+    // 并且停在上次的「生存物品栏」页签，3×3 合成格根本出不来。
+    if (this.craftSize === 3) {
+      this.renderSurvival();
+      return;
+    }
     if (this.player.creative) {
       this.renderCreative();
     } else {

@@ -904,6 +904,15 @@ export const fr = {
   // ── B58：教程手册（章节文本 + 界面文案）──
   '手册': 'Manuel',
   '教程': 'Tutoriel',
+  // Build 62：命令面板教程/成就解锁与锁定（占位符 {label} / {n} / {m}）
+  '教程与成就': 'Tutoriels et succès',
+  '解锁全部{label}': 'Tout déverrouiller : {label}',
+  '锁定全部{label}': 'Tout verrouiller : {label}',
+  '已解锁 {n}/{m}': 'Déverrouillé {n}/{m}',
+  '自动解锁中': 'Déverrouillage auto',
+  '已锁定（不再自动解锁）': 'Verrouillé (sans déverrouillage auto)',
+  '已解锁全部{label}': 'Tous les {label} déverrouillés',
+  '已锁定全部{label}': 'Tous les {label} verrouillés',
   '成就': 'Succès',
   '未解锁': 'Verrouillé',
   '成就达成': 'Succès débloqué',

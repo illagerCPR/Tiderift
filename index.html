@@ -4,7 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Tiderift</title>
-  <link rel="icon" type="image/png" href="./res/logo-tiderift-js-edition.png" />
+  <!-- Build 62：专用方形像素图标（16×16 水方块 + 浪花顶边）；SVG 为主、32px PNG 兜底。
+       旧版直接拿 1237×318 的横版 logo 当 favicon，缩到 16px 只剩一块糊斑。 -->
+  <link rel="icon" type="image/svg+xml" href="./res/favicon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./res/favicon-32.png" />
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: #000; font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; }

@@ -22,6 +22,14 @@ export function updateWitherAI(mob, dt, player, mobManager) {
   }
   mob.witherTimer -= dt;
 
+  // Build 62：创造/旁观玩家不是索敌目标——原地悬停，不环绕、不齐射、不咬。
+  // （切模式的瞬间若还在开场升空，直接落到悬停待机，避免朝玩家继续压过去）
+  if (player.creative || player.spectator) {
+    if (mob.witherState === 'rise') mob.witherState = 'hover';
+    mob.velocity.set(0, Math.sin(performance.now() * 0.0016) * 0.6, 0);
+    return;
+  }
+
   const dx = player.position.x - mob.position.x;
   const dz = player.position.z - mob.position.z;
   const distH = Math.sqrt(dx * dx + dz * dz) || 0.001;

@@ -4,6 +4,8 @@ import { MobTypes } from '../entity/MobTextures.js';
 import { ringPoints } from '../world/structures/stronghold.js';
 import { DIMENSIONS } from '../core/dimensions.js';
 import { STELE_CHAPTERS } from '../world/steles.js';
+import { TUTORIAL_CHAPTERS, chapterEnabled } from '../core/Tutorial.js';
+import { ACHIEVEMENTS, achievementEnabled } from '../core/Achievements.js';
 import { ensureStoneStyles } from './StoneStyle.js';
 import { t, onLocaleChange } from '../i18n/index.js';
 import { tName } from '../i18n/name.js';
@@ -74,6 +76,7 @@ export class CommandPanel {
       this._refreshTimeLabel();
       this._refreshExplore();
       this._refreshDimTools();
+      this._refreshProgress();
     }
   }
 
@@ -271,6 +274,34 @@ export class CommandPanel {
     this.curTimeLabel = curTimeLabel;
     timeCard.appendChild(timeCustomRow);
 
+    // ⑤c 教程与成就（Build 62）：解锁全部 / 锁定全部。
+    // 「锁定」= 清空该类别已解锁项并冻结自动解锁，直到再次点「解锁全部」——
+    // 只清空不冻结的话，下一次挖方块/合成就会按已满足的条件全部补回来。
+    const progressCard = this._mkCard('教程与成就');
+    colR.appendChild(progressCard);
+    const mkProgressRow = (kind, labelKey) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex; flex-direction:column; gap:4px;';
+      const state = document.createElement('div');
+      state.style.cssText = 'font-size:11px; color:#9ab;';
+      const btns = document.createElement('div');
+      btns.style.cssText = 'display:flex; gap:6px;';
+      const unlockBtn = this._mkBtn('解锁全部{label}');
+      unlockBtn.textContent = t('解锁全部{label}', { label: t(labelKey) });
+      unlockBtn.addEventListener('click', () => this._setProgress(kind, true));
+      const lockBtn = this._mkBtn('锁定全部{label}');
+      lockBtn.textContent = t('锁定全部{label}', { label: t(labelKey) });
+      lockBtn.addEventListener('click', () => this._setProgress(kind, false));
+      btns.appendChild(unlockBtn);
+      btns.appendChild(lockBtn);
+      row.appendChild(state);
+      row.appendChild(btns);
+      progressCard.appendChild(row);
+      return state;
+    };
+    this.tutorialState = mkProgressRow('tutorial', '教程');
+    this.achievementState = mkProgressRow('achievements', '成就');
+
     // ⑦ 灵魂出窍（B41）：相机离体查看（可穿墙），身体与人物视角留在原地。
     // 面板打开时 game.paused=true，所以按钮必须"先关面板再出窍"（关面板恢复 paused/controls）。
     // B42：移入左列底部（原右列），两列高度因此接近；伸缩差额交给上面的"探索"列表吸收。
@@ -367,6 +398,47 @@ export class CommandPanel {
       mobRow.appendChild(b);
     }
     mobCard.appendChild(mobRow);
+  }
+
+  // Build 62：教程/成就状态行（已解锁 n/m + 是否冻结）
+  _refreshProgress() {
+    const ps = this.game.progress;
+    if (!ps || !this.tutorialState) return;
+    const extras = this.game.world ? this.game.world.extraContent : null;
+    const paint = (el, kind, defs, isEnabled, labelKey) => {
+      const total = defs.filter(d => isEnabled(d, extras)).length;
+      const got = Array.isArray(ps.state[kind]) ? ps.state[kind].length : 0;
+      const locked = ps.isLocked(kind);
+      el.textContent = `${t(labelKey)} ${t('已解锁 {n}/{m}', { n: got, m: total })} · ${locked ? t('已锁定（不再自动解锁）') : t('自动解锁中')}`;
+      el.style.color = locked ? '#e0a060' : '#9ab';
+    };
+    paint(this.tutorialState, 'tutorial', TUTORIAL_CHAPTERS, chapterEnabled, '教程');
+    paint(this.achievementState, 'achievements', ACHIEVEMENTS, achievementEnabled, '成就');
+  }
+
+  // Build 62：解锁全部 / 锁定全部（kind = tutorial | achievements）
+  _setProgress(kind, unlock) {
+    const ps = this.game.progress;
+    if (!ps) return;
+    const label = t(kind === 'achievements' ? '成就' : '教程');
+    if (unlock) {
+      ps.unlockAll(kind);
+      if (this.game.noticeBanner) {
+        this.game.noticeBanner.push({
+          kind: 'tutorial', kindText: t('命令面板'),
+          title: t('已解锁全部{label}', { label }), text: '',
+        });
+      }
+    } else {
+      ps.lockAll(kind);
+      if (this.game.noticeBanner) {
+        this.game.noticeBanner.push({
+          kind: 'tutorial', kindText: t('命令面板'),
+          title: t('已锁定全部{label}', { label }), text: '',
+        });
+      }
+    }
+    this._refreshProgress();
   }
 
   _setTime(t) {
@@ -618,6 +690,7 @@ export class CommandPanel {
     this._refreshExplore();
     this._refreshDimTools();
     this._refreshSoul();
+    this._refreshProgress();
     this.el.style.display = 'flex';
     if (this.game.inventoryScreen && this.game.inventoryScreen.visible) this.game.inventoryScreen.hide();
     if (this.game.controls) {

@@ -149,7 +149,9 @@ function stepScene() {
   const leftAppends = [...cp.matchAll(/colL\.appendChild\((\w+)\)/g)].map((m) => m[1]);
   ok(leftAppends.join(',') === 'tpCard,exploreCard,soulCard', `左列顺序 = ${leftAppends.join(',')}`);
   const rightAppends = [...cp.matchAll(/colR\.appendChild\((\w+)\)/g)].map((m) => m[1]);
-  ok(rightAppends.join(',') === 'dimCard,modeCard,timeCard,aetherCard', `右列顺序 = ${rightAppends.join(',')}`);
+  // B62：时间控制与维度检查之间插入「教程与成就」卡片
+  ok(rightAppends.join(',') === 'dimCard,modeCard,timeCard,progressCard,aetherCard',
+    `右列顺序 = ${rightAppends.join(',')}`);
 
   // 重建（语言切换）后仍保持结构：_rebuild 先清空再 _build，引用全部重建
   ok(/_rebuild\(\)[\s\S]{0,120}this\.panel\.innerHTML = '';/.test(cp), '_rebuild 清空后重建，布局指令单点');

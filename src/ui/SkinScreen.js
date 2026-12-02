@@ -23,6 +23,18 @@ export function personIconDataUri() {
   return 'data:image/svg+xml,' + encodeURIComponent(svg);
 }
 
+// 像素风 T 恤图标（皮肤设置入口，Build 62 由"小人"改为此图样）：像素网格 + 短袖 + 领口
+export function shirtIconDataUri() {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges">
+    <rect x="4.5" y="4" width="7" height="9" fill="#4a7fbe" stroke="#26364a" stroke-width="0.8"/>
+    <rect x="1.5" y="4" width="3" height="4.5" fill="#4a7fbe" stroke="#26364a" stroke-width="0.8"/>
+    <rect x="11.5" y="4" width="3" height="4.5" fill="#4a7fbe" stroke="#26364a" stroke-width="0.8"/>
+    <rect x="6.6" y="3.4" width="2.8" height="1.4" fill="#26364a"/>
+    <path d="M6.6 4.9 Q8 6.1 9.4 4.9" fill="none" stroke="#bfe0f5" stroke-width="0.7"/>
+  </svg>`;
+  return 'data:image/svg+xml,' + encodeURIComponent(svg);
+}
+
 // 正面 2D 拼图布局（像素单位；×scale 绘制）：头部居中、躯干其下、双臂双列、双腿并立
 const PREVIEW_PARTS = [
   { rect: [8, 8, 8, 8], at: [4, 0] },    // head front

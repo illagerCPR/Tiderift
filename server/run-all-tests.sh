@@ -70,6 +70,10 @@ PURE_NODE_SUITES=(
     build60-light-color         # B60 R1 彩色方块光数据层（纯 node：16 色归一化/24 光源名字映射/Chunk 懒分配/带色 BFS 与移除清色/跨 chunk 带色/关闭档零分配）
     build60-light-color-mesh    # B60 R2 彩色方块光渲染层（纯 node：色号缓存/顶点默认暖色与调色板出色/aBlockColor Uint8 normalized/GLSL 声明与 mix 兜底/档位与 i18n/worker 与实体接线）
     build61-shadow-backface     # B61 背光面阴影条纹（纯 node：门控方向取昼夜月/日、位置与前置条件、实体同源、负控与低档位零依赖）
+    build62-mob-target          # B62 ① 创造/旁观玩家不再是索敌目标（纯 node：旧目标当场释放/苦力怕引信/管理器即时清理/Boss 不俯冲不齐射/生存对照）
+    build62-progress-lock       # B62 ② 命令面板教程与成就锁定（纯 node：冻结语义/解锁全部可见项/存档往返/旧档兼容）
+    build62-sneak               # B62 ⑤ 左 Shift 下蹲（纯 node：动作器蹲伏权重与姿态/高度切换/isBlockedAt 几何/联机字段/源码绊线）
+    build62-ui                  # B62 ③④⑥ 工作台形态·主界面精简·网页图标（纯 node：渲染分支顺序/卡片接线/文案移除/图标文件）
     end-dragon                 # 末影龙 Boss 回归（纯 node：类型注册/柱顶水晶/DragonAI 状态机/击败链路/末地门控）
     end-gateway                # 龙败奖励链回归（纯 node：折跃门注册/选址/建门/角度配对/返程喷泉门/幂等门控）
     end-city                   # 末地城结构回归（纯 node：方块/潜影贝注册/选址漏斗/落地/箱子三向/loot 保底/确定性）

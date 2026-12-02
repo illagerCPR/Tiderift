@@ -61,6 +61,15 @@ export function updateColossusAI(mob, dt, player, mobManager) {
     return;
   }
 
+  // ── 创造/旁观玩家不是索敌目标（Build 62）──
+  // rise 开场演出照常完成；其余阶段原地悬停：不横扫、不震地、不齐射、不俯冲。
+  if ((player.creative || player.spectator) && mob.colossusState !== 'rise') {
+    mob.velocity.set(0, Math.sin(performance.now() * 0.0016) * 0.5, 0);
+    mob.colossusSlamT = null;
+    mob.colossusCrashed = false;
+    return;
+  }
+
   // ── guard 岩卫（阶段Ⅰ）：贴地行进 + 近战横扫 + 周期跳跃震地 ──
   if (mob.colossusState === 'guard') {
     // 震地流程进行中（跃起→坠砸→冲击）

@@ -238,10 +238,12 @@ ok(BlockRegistry.getNameById(99999) === null, 'getNameById 未注册 id 返回 n
   ok(game.includes('this.player.viewMode === 0'), '第三人称隐藏第一人称手');
   ok(srcOf('../src/entity/LocalPlayerModel.js').includes("import { buildParts } from './RemotePlayer.js'"),
     'LocalPlayerModel 与 RemotePlayer 共用部件布局（单一来源）');
-  ok(srcOf('../src/ui/MenuScreen.js').includes('F5 切换视角 / F6 手动保存'), '主菜单键位提示更新');
+  // B62：主菜单不再显示键位指导块（改由手册「基础操作」章承载）——此处反向断言防回退
+  ok(!srcOf('../src/ui/MenuScreen.js').includes('F5 切换视角 / F6 手动保存'),
+    '主菜单已移除键位提示块（B62 起键位说明只保留在手册）');
   for (const lang of ['en', 'ja', 'ar', 'ru', 'pt']) {
     ok(srcOf(`../src/i18n/locales/${lang}.js`).includes('F5 切换视角 / F6 手动保存'),
-      `语言包 ${lang} 键位提示键已换新`);
+      `语言包 ${lang} 键位提示键保留（旧键不删，避免存档/外部引用悬空）`);
   }
 }
 

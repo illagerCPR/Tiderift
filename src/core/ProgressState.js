@@ -73,6 +73,9 @@ export function createProgress() {
     dims: {},
     flags: {},
     hints: {},
+    // Build 62：冻结开关（命令面板「锁定」用）。true = 该类别不再自动解锁，
+    // 已解锁项保留到 clearUnlocks 为止；缺省全 false（旧档兼容）。
+    locked: { tutorial: false, achievements: false },
   };
   for (const k of COUNTER_KEYS) p.stats[k] = 0;
   for (const k of MAP_KEYS) p.stats[k] = {};
@@ -94,6 +97,9 @@ export function normalizeProgress(raw, valid = null) {
   for (const k of FLAG_KEYS) if (flags[k] === true) out.flags[k] = true;
   const hints = raw.hints && typeof raw.hints === 'object' && !Array.isArray(raw.hints) ? raw.hints : {};
   if (hints.tutorialIntro === true) out.hints.tutorialIntro = true;
+  const locked = raw.locked && typeof raw.locked === 'object' && !Array.isArray(raw.locked) ? raw.locked : {};
+  if (locked.tutorial === true) out.locked.tutorial = true;
+  if (locked.achievements === true) out.locked.achievements = true;
   return out;
 }
 
@@ -143,6 +149,35 @@ export function addUnlock(p, listKey, id) {
   if (!Array.isArray(list)) return false;
   if (list.indexOf(id) >= 0) return false;
   list.push(id);
+  return true;
+}
+
+// Build 62：命令面板「锁定」的配套操作（纯函数，node 可测）。
+// removeUnlock 移除单个 id（返回 true = 确有移除）；clearUnlocks 清空整类并返回条数。
+export function removeUnlock(p, listKey, id) {
+  if (!p || (listKey !== 'tutorial' && listKey !== 'achievements')) return false;
+  const list = p[listKey];
+  if (!Array.isArray(list)) return false;
+  const i = list.indexOf(id);
+  if (i < 0) return false;
+  list.splice(i, 1);
+  return true;
+}
+
+export function clearUnlocks(p, listKey) {
+  if (!p || (listKey !== 'tutorial' && listKey !== 'achievements')) return 0;
+  const list = p[listKey];
+  if (!Array.isArray(list)) return 0;
+  const n = list.length;
+  list.length = 0;
+  return n;
+}
+
+// 冻结开关：true = 该类别不再自动解锁（只影响后续判定，不动已解锁项）
+export function setLocked(p, listKey, locked) {
+  if (!p || (listKey !== 'tutorial' && listKey !== 'achievements')) return false;
+  if (!p.locked || typeof p.locked !== 'object') p.locked = { tutorial: false, achievements: false };
+  p.locked[listKey] = locked === true;
   return true;
 }
 

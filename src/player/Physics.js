@@ -26,10 +26,11 @@ export class Physics {
     this.autoJump = true;
   }
 
-  // 玩家 AABB：0.6 x 1.8 x 0.6
+  // 玩家 AABB：0.6 x 1.8 x 0.6（B62：高度改读实体字段——蹲伏 1.5 / 站立 1.8；
+  // 缺字段回退 1.8，怪物走 EntityPhysics 不受影响）
   collide(entity, dt) {
     const half = 0.3;
-    const height = 1.8;
+    const height = Number.isFinite(entity.height) && entity.height > 0 ? entity.height : 1.8;
     
     // 应用重力（水中减弱 / 滑翔温和）
     if (!entity.flying && !entity.spectator) {
@@ -95,6 +96,29 @@ export class Physics {
       entity.position.y = 100;
       entity.velocity.y = 0;
     }
+  }
+
+  // B62：给定位置与身高，判断 AABB 是否与固体方块相交（站起空间检查 / 蹲伏判定用）。
+  // 口径与 moveAxis 完全一致（solid ∧ !passable，形制方块走 cellBox 收缩盒）。
+  isBlockedAt(x, y, z, half, height) {
+    const minX = x - half, maxX = x + half;
+    const minY = y, maxY = y + height;
+    const minZ = z - half, maxZ = z + half;
+    for (let bx = Math.floor(minX); bx <= Math.floor(maxX); bx++) {
+      for (let by = Math.floor(minY); by <= Math.floor(maxY); by++) {
+        for (let bz = Math.floor(minZ); bz <= Math.floor(maxZ); bz++) {
+          const id = this.world.getBlock(bx, by, bz);
+          if (id === 0) continue;
+          const def = BlockRegistry.getById(id);
+          if (!def || !def.solid || def.passable) continue;
+          const box = def.shape ? cellBox(def, bx, by, bz) : null;
+          const bX0 = box ? box[0] : bx, bY0 = box ? box[1] : by, bZ0 = box ? box[2] : bz;
+          const bX1 = box ? box[3] : bx + 1, bY1 = box ? box[4] : by + 1, bZ1 = box ? box[5] : bz + 1;
+          if (maxX > bX0 && minX < bX1 && maxY > bY0 && minY < bY1 && maxZ > bZ0 && minZ < bZ1) return true;
+        }
+      }
+    }
+    return false;
   }
 
   moveAxis(entity, axis, amount, half, height) {
@@ -219,6 +243,23 @@ export class Physics {
         entity.velocity.z = 0;
       }
     }
+
+    // Build 62 R3：潜行防坠边（原版行为）——蹲伏且在地面时，水平移动后若脚下已无支撑，
+    // 撤销本次位移（人停在方块边缘）。只对玩家生效：怪物没有 sneaking 字段，飞行/滑翔/
+    // 水中/腾空都不参与（Shift 在那些状态另有语义）。
+    if (bestResolve === null && axis !== 'y' && amount !== 0 &&
+        entity.sneaking && entity.onGround && !entity.flying && !entity.gliding &&
+        !this.hasSupportBelow(entity, half)) {
+      entity.position[axis] -= amount;
+      if (axis === 'x') entity.velocity.x = 0;
+      else entity.velocity.z = 0;
+    }
+  }
+
+  // B62 R3：脚下支撑检查（潜行防坠边用）——取 AABB 正下方 0.1 格薄层，
+  // 任一方块与它相交即视为"脚下有支撑"（形制方块按 cellBox 收缩盒判定）。
+  hasSupportBelow(entity, half) {
+    return this.isBlockedAt(entity.position.x, entity.position.y - 0.1, entity.position.z, half, 0.1);
   }
 
   // 身体浸水判定：AABB 脚部（+0.05）与躯干中点（+0.9）两层、水平覆盖格任一为水即真
