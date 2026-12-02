@@ -67,7 +67,10 @@ const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
   ok(!voxel.includes('fresnel * 0.55'), '旧的固定 0.55 反射权重已移除');
   ok(voxel.includes("uSunColor * specS * sunVis * 1.1") && voxel.includes('specM * moonVis'),
     '太阳/月亮高光仍按各自光色标定');
-  ok(voxel.includes('uTorchTint * vVoxelLight.y * glint'), '火光倒影（近岸暖光斑）保留');
+  // B60 R2：方块光倒影改按顶点色号染色（火把旁暖橙、海晶灯旁青），未染色处回落 uTorchTint
+  ok(voxel.includes('blkTint * vVoxelLight.y * glint'), '火光倒影（近岸暖光斑）保留，且随色号染色');
+  ok(voxel.includes('mix(uTorchTint, length(vBlockColor) > 0.002 ? vBlockColor : uTorchTint, uColoredLight)'),
+    '染色兜底式：关彩色/未染色处等于 uTorchTint');
   ok(voxel.includes('const FOG_HEIGHT_GLSL') && voxel.includes("replace('#include <fog_fragment>', FOG_HEIGHT_GLSL)"),
     '水体同样吃高度雾（两条 fog chunk 替换都还在）');
 }

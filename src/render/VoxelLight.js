@@ -41,7 +41,9 @@ export const ShadowUniforms = {
 export const VoxelLightUniforms = {  uDayLight: { value: 1.0 },                        // 天光昼夜系数（含夜晚月光底值）
   uSunTint: { value: new THREE.Color(1, 1, 1) },    // 天光染色（晨昏偏暖/夜晚偏冷）
   uMinLight: { value: 0.035 },                      // 最低环境亮度（纯黑洞穴留一点轮廓）
-  uTorchTint: { value: new THREE.Color(1.0, 0.82, 0.58) }, // 方块光暖色
+  uTorchTint: { value: new THREE.Color(1.0, 0.82, 0.58) }, // 方块光暖色（未染色处的兜底色）
+  // ---- B60 R2 彩色方块光（仅完整档 uColoredLight=1；关闭/基础档恒 0，走 uTorchTint）----
+  uColoredLight: { value: 0 },                             // 1 = 按顶点色号染色
   // ---- B59 R1 光照内核（仅完整档 uLightMode=1 生效；关闭/基础档恒 0）----
   uLightMode: { value: 0 },                                // 0 = 旧线性管线，1 = LUT 曲线光模
   uSkyLut: { value: skyLutTexture },                       // 天光曲线 LUT（16×16，模块加载时烘焙）
@@ -75,6 +77,8 @@ const FRAG_HEADER = [
   'uniform vec3 uSunTint;',
   'uniform float uMinLight;',
   'uniform vec3 uTorchTint;',
+  'uniform float uColoredLight;',
+  'varying vec3 vBlockColor;',
   'uniform float uTime;',
   'uniform vec3 uSunDir;',
   'uniform vec3 uSunColor;',
@@ -111,15 +115,20 @@ const LUT_SAMPLE_GLSL = [
 ].join('\n');
 
 // 天光/方块光两项（solid/water 共用）：完整档查曲线 LUT，其余档走旧线性式
+// B60 R2：方块光色相——顶点色（Uint8 normalized）+ 开关混合。
+// 顶点色全 0（属性缺失/历史网格）时回落 uTorchTint；uColoredLight=0 时逐位等于旧式。
+const BLOCK_TINT_GLSL = 'vec3 blkTint = mix(uTorchTint, length(vBlockColor) > 0.002 ? vBlockColor : uTorchTint, uColoredLight);';
+
 const SKY_TORCH_TERMS_GLSL = [
   '  vec3 skyC;',
   '  vec3 torchC;',
+  '  ' + BLOCK_TINT_GLSL,
   '  if (uLightMode > 0.5) {',
   '    skyC = uSunTint * (lutLevel(uSkyLut, vVoxelLight.x) * uDayLight);',
-  '    torchC = uTorchTint * lutLevel(uBlockLut, vVoxelLight.y);',
+  '    torchC = blkTint * lutLevel(uBlockLut, vVoxelLight.y);',
   '  } else {',
   '    skyC = uSunTint * (vVoxelLight.x * uDayLight);',
-  '    torchC = uTorchTint * vVoxelLight.y;',
+  '    torchC = blkTint * vVoxelLight.y;',
   '  }',
   '  skyC *= cloudShadowFactor();'
 ].join('\n');
@@ -216,6 +225,7 @@ function injectCommonUniforms(shader) {  shader.uniforms.uDayLight = VoxelLightU
   shader.uniforms.uSunTint = VoxelLightUniforms.uSunTint;
   shader.uniforms.uMinLight = VoxelLightUniforms.uMinLight;
   shader.uniforms.uTorchTint = VoxelLightUniforms.uTorchTint;
+  shader.uniforms.uColoredLight = VoxelLightUniforms.uColoredLight;
   shader.uniforms.uAtlasSpan = VoxelLightUniforms.uAtlasSpan;
   shader.uniforms.uTime = VoxelLightUniforms.uTime;
   shader.uniforms.uSunDir = VoxelLightUniforms.uSunDir;
@@ -292,10 +302,11 @@ export function applyVoxelLight(material) {
   material.onBeforeCompile = (shader) => {
     injectCommonUniforms(shader);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 voxelLight;\nattribute vec4 aUvTile;\nvarying vec2 vVoxelLight;\nvarying vec4 vUvTile;\nvarying vec3 vWorldPos;\nvarying vec3 vNrmW;\n#include <shadowmap_pars_vertex>')
+      .replace('#include <common>', '#include <common>\nattribute vec2 voxelLight;\nattribute vec4 aUvTile;\nattribute vec3 aBlockColor;\nvarying vec2 vVoxelLight;\nvarying vec4 vUvTile;\nvarying vec3 vBlockColor;\nvarying vec3 vWorldPos;\nvarying vec3 vNrmW;\n#include <shadowmap_pars_vertex>')
       .replace('#include <begin_vertex>', [
         '#include <begin_vertex>',
         'vVoxelLight = voxelLight;',
+        'vBlockColor = aBlockColor;',
         'vUvTile = aUvTile;',
         'vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;',
         'vNrmW = normalize(mat3(modelMatrix) * normal);',
@@ -321,7 +332,9 @@ export function applyVoxelLightWater(material) {
       .replace('#include <common>', [
         '#include <common>',
         'attribute vec2 voxelLight;',
+        'attribute vec3 aBlockColor;',
         'varying vec2 vVoxelLight;',
+        'varying vec3 vBlockColor;',
         'varying vec3 vWorldPos;',
         'varying vec3 vNrmW;',
         'uniform mat4 uTexMatrix;',
@@ -330,6 +343,7 @@ export function applyVoxelLightWater(material) {
       .replace('#include <begin_vertex>', [
         '#include <begin_vertex>',
         'vVoxelLight = voxelLight;',
+        'vBlockColor = aBlockColor;',
         'vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;',
         'vNrmW = normalize(mat3(modelMatrix) * normal);',
         'vReflUv = uTexMatrix * vec4(vWorldPos, 1.0);'
@@ -381,7 +395,8 @@ export function applyVoxelLightWater(material) {
         '  vec3 Ht = normalize(V + vec3(0.15, 1.0, 0.1));',
         '  float glint = pow(max(dot(N, Ht), 0.0), 45.0);',
         '  float grazing = 0.35 + 0.65 * fresnel;',
-        '  vec3 torchSpec = uTorchTint * vVoxelLight.y * glint * grazing * 1.4;',
+        '  ' + BLOCK_TINT_GLSL,
+        '  vec3 torchSpec = blkTint * vVoxelLight.y * glint * grazing * 1.4;',
         '  gl_FragColor.rgb += uSunColor * specS * sunVis * 1.1',
         '    + vec3(0.70, 0.76, 0.95) * specM * moonVis * 0.30',
         '    + torchSpec;',

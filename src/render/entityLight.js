@@ -8,6 +8,10 @@
 import * as THREE from 'three';
 import { VoxelLightUniforms } from './VoxelLight.js';
 import { evaluate, skyLevelCurve } from './light/LightingModel.js';
+import { paletteColor } from '../core/BlockLightColor.js';
+
+// 实体色号 → RGB 的复用缓冲（每帧每实体写一次，避免分配）
+const _tint = { r: 1, g: 1, b: 1 };
 import { writeEntityLight, hasEntityShading } from './light/EntityMaterial.js';
 
 // 采样体素光，写入 out 并返回：r/g/b = 该格的 ambient 光色（含亮度曲线/昼夜/火光色/抬底），
@@ -28,10 +32,17 @@ export function sampleEntityLight(world, sky, pos, out = { r: 1, g: 1, b: 1 }) {
   let sr, sg, sb;
   if (full) {
     // 完整档：与地形片元同一条曲线（LightingModel.evaluate 就是它的 JS 镜像）
+    // B60 R2：实体取同格色号（与地形同源）——火把旁的怪/手持物泛橙、海晶灯旁泛青；
+    // 未染色（0）或关闭彩色时回落 uTorchTint，与关闭档同一观感
+    let blockTint = u.uTorchTint.value;
+    if (u.uColoredLight.value > 0.5 && typeof world.getBlockLightColor === 'function') {
+      const ci = world.getBlockLightColor(bx, by, bz);
+      if (ci) blockTint = paletteColor(ci, _tint);
+    }
     evaluate(skyL, blkL, {
       dayLight,
       sunTint: u.uSunTint.value,
-      blockTint: u.uTorchTint.value,
+      blockTint,
       minLight,
     }, out);
     sr = out.r; sg = out.g; sb = out.b;

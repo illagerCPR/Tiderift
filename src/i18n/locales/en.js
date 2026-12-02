@@ -80,6 +80,7 @@ export const en = {
   '水面真反射: {v}{h}': 'Water Reflection: {v}{h}',
   '太阳阴影: {v}{h}': 'Sun Shadows: {v}{h}',
   '软阴影: {v}{h}': 'Soft Shadows: {v}{h}',
+  '彩色方块光: {v}{h}': 'Colored block light: {v}{h}',
   '全屏: {v}': 'Fullscreen: {v}',
   '语言: {v}': 'Language: {v}',
   '语言': 'Language',

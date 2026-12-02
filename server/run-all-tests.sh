@@ -68,6 +68,7 @@ PURE_NODE_SUITES=(
     build59-shadow              # B59 R4 方向光/软阴影/按需渲染（纯 node：昼夜方向/PCSS 结构/月亮影子强度/反射门控 Map 迭代/接线）
     build59-water-lightcolor    # B59 R5 水体观感（纯 node：水深色表单调压暗/四角深度染色/八度波纹/菲涅尔分层反射/零新增顶点属性）
     build60-light-color         # B60 R1 彩色方块光数据层（纯 node：16 色归一化/24 光源名字映射/Chunk 懒分配/带色 BFS 与移除清色/跨 chunk 带色/关闭档零分配）
+    build60-light-color-mesh    # B60 R2 彩色方块光渲染层（纯 node：色号缓存/顶点默认暖色与调色板出色/aBlockColor Uint8 normalized/GLSL 声明与 mix 兜底/档位与 i18n/worker 与实体接线）
     end-dragon                 # 末影龙 Boss 回归（纯 node：类型注册/柱顶水晶/DragonAI 状态机/击败链路/末地门控）
     end-gateway                # 龙败奖励链回归（纯 node：折跃门注册/选址/建门/角度配对/返程喷泉门/幂等门控）
     end-city                   # 末地城结构回归（纯 node：方块/潜影贝注册/选址漏斗/落地/箱子三向/loot 保底/确定性）

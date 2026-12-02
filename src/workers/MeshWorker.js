@@ -27,6 +27,8 @@ self.onmessage = (e) => {
       builder._cache = new Uint8Array(d.cache);
       builder._skyCache = new Uint8Array(d.skyCache);
       builder._blockLCache = new Uint8Array(d.blockLCache);
+      // B60 R2：彩色方块光色号缓存（缺省/旧派发时保持全 0，等价于未染色）
+      if (d.colorCache) builder._colorCache = new Uint8Array(d.colorCache);
       builder._refreshOpaqueLUT();
       RenderQuality.smoothLighting = d.quality.smoothLighting;
       RenderQuality.aoEnabled = d.quality.aoEnabled;

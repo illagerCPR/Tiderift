@@ -5,6 +5,7 @@ import { fluidInfo } from '../core/FluidSim.js';
 import { CHUNK_SIZE, CHUNK_HEIGHT, SEA_LEVEL } from '../core/Chunk.js';
 import { SVGTextures } from './SVGTextures.js';
 import { applyVoxelLight, applyVoxelLightWater, GfxState, VoxelLightUniforms } from './VoxelLight.js';
+import { LIGHT_PALETTE } from '../core/BlockLightColor.js';
 
 // 6 个面的方向定义：[dx, dy, dz]
 const FACES = [
@@ -156,6 +157,13 @@ export class ChunkMeshBuilder {
     // 使数据收集与 world 解耦（worker 上下文可复用同一收集代码）
     this._skyCache = new Uint8Array(PAD * CHUNK_HEIGHT * PAD);
     this._blockLCache = new Uint8Array(PAD * CHUNK_HEIGHT * PAD);
+    // B60 R2：彩色方块光色号缓存（同上尺寸；关闭彩色时整片为 0）
+    this._colorCache = new Uint8Array(PAD * CHUNK_HEIGHT * PAD);
+    // 逐角颜色 scratch（避免热路径分配）：_acc 累加 RGB+计数，_colR/G/B 存量化结果
+    this._acc = new Float32Array(4);
+    this._colR = new Uint8Array(4);
+    this._colG = new Uint8Array(4);
+    this._colB = new Uint8Array(4);
     this._curChunk = null;
     this._opaqueLUT = new Uint8Array(256);
     // B39 U-1：贪心合并 scratch（切片平面格数上界 4096，跨构建复用不分配）
@@ -183,6 +191,11 @@ export class ChunkMeshBuilder {
     this._cache = null;
     this._skyCache = null;
     this._blockLCache = null;
+    this._colorCache = null;
+    this._acc = null;
+    this._colR = null;
+    this._colG = null;
+    this._colB = null;
     this._opaqueLUT = null;
     this._greedyPlane = null;
     this._greedyUsed = null;
@@ -222,6 +235,45 @@ export class ChunkMeshBuilder {
   _blockLAt(x, y, z) {
     if (y < 0 || y >= CHUNK_HEIGHT) return 0;
     return this._blockLCache[(y * PAD + z + 1) * PAD + x + 1];
+  }
+
+  // B60 R2：方块光色号采样（0 = 未染色）
+  _colorAt(x, y, z) {
+    if (y < 0 || y >= CHUNK_HEIGHT) return 0;
+    return this._colorCache[(y * PAD + z + 1) * PAD + x + 1];
+  }
+
+  // 把一格的颜色累加进 scratch（只统计「有方块光 + 已染色」的格子，acc = [r,g,b,count]）
+  _accColorAt(x, y, z, blk, acc) {
+    if (blk <= 0) return;
+    const ci = this._colorAt(x, y, z);
+    if (!ci) return;
+    const p = LIGHT_PALETTE[ci];
+    acc[0] += p[0]; acc[1] += p[1]; acc[2] += p[2]; acc[3]++;
+  }
+
+  // 累加器 → 量化顶点色（无染色时回落 uTorchTint 默认暖色，保证与关闭档同观感）
+  _quantizeColor(acc, outIdx) {
+    if (acc[3] > 0) {
+      const m = Math.max(acc[0], acc[1], acc[2]);
+      if (m > 1e-6) {
+        this._colR[outIdx] = (acc[0] / m) * 255 + 0.5 | 0;
+        this._colG[outIdx] = (acc[1] / m) * 255 + 0.5 | 0;
+        this._colB[outIdx] = (acc[2] / m) * 255 + 0.5 | 0;
+        return;
+      }
+    }
+    this._colR[outIdx] = 255;
+    this._colG[outIdx] = 209; // 0.82 × 255
+    this._colB[outIdx] = 148; // 0.58 × 255
+  }
+
+  // 单格颜色直取（cross / flat / box 这类「取自身格光」的形制用）
+  _colorBytesAt(x, y, z, outIdx) {
+    const acc = this._acc;
+    acc[0] = acc[1] = acc[2] = acc[3] = 0;
+    this._accColorAt(x, y, z, this._blockLAt(x, y, z), acc);
+    this._quantizeColor(acc, outIdx);
   }
 
   // B59 R5 水深：从水面格向下数"连续水"的格数（到第一个非水方块为止，上限 24）。
@@ -318,10 +370,37 @@ export class ChunkMeshBuilder {
     }
   }
 
+  // B60 R2：填充色号缓存（与 _fillLightCaches 同构：内部整片拷贝，边界查 world 回退）。
+  // chunk.lightColor 为 null 说明本区块（含边界导入）从未有色——整片清零即可，省掉一遍 world 查询。
+  _fillColorCache(chunk) {
+    const cc = this._colorCache;
+    const lc = chunk.lightColor;
+    if (!lc) { cc.fill(0); return; }
+    const ox = chunk.cx * CHUNK_SIZE;
+    const oz = chunk.cz * CHUNK_SIZE;
+    const w = this.world;
+    for (let y = 0; y < CHUNK_HEIGHT; y++) {
+      for (let z = -1; z <= CHUNK_SIZE; z++) {
+        const rowBase = (y * PAD + z + 1) * PAD;
+        if (z >= 0 && z < CHUNK_SIZE) {
+          const src = (y * CHUNK_SIZE + z) * CHUNK_SIZE;
+          for (let x = 0; x < CHUNK_SIZE; x++) cc[rowBase + 1 + x] = lc[src + x];
+          cc[rowBase] = w ? w.getBlockLightColor(ox - 1, y, oz + z) : 0;
+          cc[rowBase + PAD - 1] = w ? w.getBlockLightColor(ox + CHUNK_SIZE, y, oz + z) : 0;
+        } else {
+          for (let x = -1; x <= CHUNK_SIZE; x++) {
+            cc[rowBase + x + 1] = w ? w.getBlockLightColor(ox + x, y, oz + z) : 0;
+          }
+        }
+      }
+    }
+  }
+
   build(chunk) {
     this._curChunk = chunk;
     this._fillCache(chunk);
     this._fillLightCaches(chunk);
+    this._fillColorCache(chunk);
     this._refreshOpaqueLUT();
     return this.assembleMeshes(this._collectData(chunk), chunk);
   }
@@ -336,6 +415,8 @@ export class ChunkMeshBuilder {
     const indices = [];
     const colors = [];
     const voxLight = []; // solid 顶点体素光 (skyL, blockL) 归一化
+    // B60 R2：solid 顶点方块光色（RGB 0..255，未染色处写 uTorchTint 默认暖色）
+    const blockColors = [];
     const tiles = []; // B39 U-1：solid 顶点图集平铺参数 (u0, v0, repU, repV)
     // B39 U-1：贪心合并候选记录桶（按面方向分桶；null = 该方向无候选）
     const gRec = [null, null, null, null, null, null];
@@ -348,6 +429,7 @@ export class ChunkMeshBuilder {
     const waterIndices = [];
     const waterColors = [];
     const waterVoxLight = [];
+    const waterBlockColors = [];
     let wIdx = 0;
 
     const lightPos = [];
@@ -387,7 +469,7 @@ export class ChunkMeshBuilder {
           if (def.renderType === 'cross') {
             // addCross 画 2 交叉面共 8 顶点并返回推进后索引——调用处必须接收返回值，
             // 否则 cross 之后所有方块的顶点索引整体错位 4（曾真出，见 AGENTS.md 渲染批次备忘）。
-            idx = this.addCross(positions, normals, uvs, colors, indices, x, y, z, def, idx, voxLight, tiles);
+            idx = this.addCross(positions, normals, uvs, colors, indices, x, y, z, def, idx, voxLight, tiles, blockColors);
             if (def.light >= 13) {
               lIdx = this.addCross(lightPos, lightNorm, lightUv, lightCol, lightIdx, x, y, z, def, lIdx, null);
             }
@@ -395,7 +477,7 @@ export class ChunkMeshBuilder {
           }
           if (def.renderType === 'flat') {
             // 水平薄板（睡莲）：单顶面微抬于格顶，正反双面索引（水下仰视可见）
-            idx = this.addFlat(positions, normals, uvs, colors, indices, x, y, z, def, idx, voxLight, tiles);
+            idx = this.addFlat(positions, normals, uvs, colors, indices, x, y, z, def, idx, voxLight, tiles, blockColors);
             if (def.light >= 13) {
               lIdx = this.addFlat(lightPos, lightNorm, lightUv, lightCol, lightIdx, x, y, z, def, lIdx, null);
             }
@@ -403,7 +485,7 @@ export class ChunkMeshBuilder {
           }
           if (def.shape) {
             // B27 形制方块（门/床/活板门）：格内 AABB 盒渲染（无 AO，四角取自身格光）
-            idx = this.addBox(positions, normals, uvs, colors, indices, x, y, z, def, idx, voxLight, tiles);
+            idx = this.addBox(positions, normals, uvs, colors, indices, x, y, z, def, idx, voxLight, tiles, blockColors);
             continue;
           }
 
@@ -415,6 +497,7 @@ export class ChunkMeshBuilder {
           const targetNorm = isWater ? waterNormals : normals;
           const targetUv = isWater ? waterUvs : uvs;
           const targetCol = isWater ? waterColors : colors;
+          const targetColor = isWater ? waterBlockColors : blockColors;
           const targetIdx = isWater ? waterIndices : indices;
           let curIdx = isWater ? wIdx : idx;
 
@@ -449,6 +532,9 @@ export class ChunkMeshBuilder {
             const a = [0, 0, 0, 0];
             const skyV = [0, 0, 0, 0];
             const blkV = [0, 0, 0, 0];
+            // B60 R2：逐角颜色——采样集与平滑光照完全一致，只统计「有方块光且已染色」的格子
+            const colR = this._colR, colG = this._colG, colB = this._colB;
+            const acc = this._acc;
             if (!isWater) {
               const lut = this._opaqueLUT;
               const samples = AO_SAMPLES[f];
@@ -462,22 +548,43 @@ export class ChunkMeshBuilder {
                   const s2 = lut[this._solidAt(x + s[1][0], y + s[1][1], z + s[1][2])];
                   const cc = lut[this._solidAt(x + s[2][0], y + s[2][1], z + s[2][2])];
                   a[c] = RenderQuality.aoEnabled ? ((s1 && s2) ? 3 : s1 + s2 + cc) : 0;
+                  acc[0] = acc[1] = acc[2] = acc[3] = 0;
                   if (RenderQuality.smoothLighting) {
                     // 平滑光照均值：N 必算，不透明格不参与，两侧全挡时对角也不参与
                     let skySum = nSky, blkSum = nBlk, cnt = 1;
-                    if (!s1) { skySum += this._skyAt(x + s[0][0], y + s[0][1], z + s[0][2]); blkSum += this._blockLAt(x + s[0][0], y + s[0][1], z + s[0][2]); cnt++; }
-                    if (!s2) { skySum += this._skyAt(x + s[1][0], y + s[1][1], z + s[1][2]); blkSum += this._blockLAt(x + s[1][0], y + s[1][1], z + s[1][2]); cnt++; }
-                    if (!cc && !(s1 && s2)) { skySum += this._skyAt(x + s[2][0], y + s[2][1], z + s[2][2]); blkSum += this._blockLAt(x + s[2][0], y + s[2][1], z + s[2][2]); cnt++; }
+                    this._accColorAt(nx, ny, nz, nBlk, acc);
+                    if (!s1) {
+                      const b1 = this._blockLAt(x + s[0][0], y + s[0][1], z + s[0][2]);
+                      skySum += this._skyAt(x + s[0][0], y + s[0][1], z + s[0][2]); blkSum += b1; cnt++;
+                      this._accColorAt(x + s[0][0], y + s[0][1], z + s[0][2], b1, acc);
+                    }
+                    if (!s2) {
+                      const b2 = this._blockLAt(x + s[1][0], y + s[1][1], z + s[1][2]);
+                      skySum += this._skyAt(x + s[1][0], y + s[1][1], z + s[1][2]); blkSum += b2; cnt++;
+                      this._accColorAt(x + s[1][0], y + s[1][1], z + s[1][2], b2, acc);
+                    }
+                    if (!cc && !(s1 && s2)) {
+                      const b3 = this._blockLAt(x + s[2][0], y + s[2][1], z + s[2][2]);
+                      skySum += this._skyAt(x + s[2][0], y + s[2][1], z + s[2][2]); blkSum += b3; cnt++;
+                      this._accColorAt(x + s[2][0], y + s[2][1], z + s[2][2], b3, acc);
+                    }
                     skyV[c] = skySum / cnt / 15;
                     blkV[c] = blkSum / cnt / 15;
                   } else {
                     skyV[c] = nSky / 15;
                     blkV[c] = nBlk / 15;
+                    this._accColorAt(nx, ny, nz, nBlk, acc);
                   }
+                  this._quantizeColor(acc, c);
                 }
               } else {
                 // 平滑光照与 AO 全关：四角统一取面邻格光
                 for (let c = 0; c < 4; c++) { skyV[c] = nSky / 15; blkV[c] = nBlk / 15; }
+                this._accColorAt(nx, ny, nz, nBlk, acc);
+                this._quantizeColor(acc, 0);
+                colR[1] = colR[2] = colR[3] = colR[0];
+                colG[1] = colG[2] = colG[3] = colG[0];
+                colB[1] = colB[2] = colB[3] = colB[0];
               }
             } else {
               // 水侧面：取面邻格光
@@ -485,18 +592,30 @@ export class ChunkMeshBuilder {
               const nBlk = this._blockLAt(nx, ny, nz) / 15;
               skyV[0] = skyV[1] = skyV[2] = skyV[3] = nSky;
               blkV[0] = blkV[1] = blkV[2] = blkV[3] = nBlk;
+              acc[0] = acc[1] = acc[2] = acc[3] = 0;
+              this._accColorAt(nx, ny, nz, this._blockLAt(nx, ny, nz), acc);
+              this._quantizeColor(acc, 0);
+              for (let c = 1; c < 4; c++) {
+                colR[c] = colR[0]; colG[c] = colG[0]; colB[c] = colB[0];
+              }
             }
             // B39 U-1：贪心合并候选——四角光照与 AO 全均一的普通立方体面。
             // 一张合并四边形只有 4 个顶点，复现不了逐格梯度；均一面合并前后逐像素等价。
             // 排除：流体（水面已有顶面合并，岩浆走原路径）、自发光面（与 light mesh 共面）。
             if (RenderQuality.greedyMesh && !isWater && !def.fluid && !hasLight) {
               const a0 = a[0], s0 = skyV[0], b0 = blkV[0];
+              // B60 R2：颜色也须四角全等才能合并（否则合并后色相错）
+              const c0 = (colR[0] << 16) | (colG[0] << 8) | colB[0];
+              const c1 = (colR[1] << 16) | (colG[1] << 8) | colB[1];
+              const c2 = (colR[2] << 16) | (colG[2] << 8) | colB[2];
+              const c3 = (colR[3] << 16) | (colG[3] << 8) | colB[3];
               if (a[1] === a0 && a[2] === a0 && a[3] === a0 &&
                   skyV[1] === s0 && skyV[2] === s0 && skyV[3] === s0 &&
-                  blkV[1] === b0 && blkV[2] === b0 && blkV[3] === b0) {
+                  blkV[1] === b0 && blkV[2] === b0 && blkV[3] === b0 &&
+                  c1 === c0 && c2 === c0 && c3 === c0) {
                 const ax = GREEDY_AXIS[f];
                 let rec = gRec[f];
-                if (!rec) rec = gRec[f] = { slice: [], u: [], v: [], uv: [], sky: [], blk: [], ao: [] };
+                if (!rec) rec = gRec[f] = { slice: [], u: [], v: [], uv: [], sky: [], blk: [], ao: [], col: [] };
                 rec.slice.push(ax.slice === 0 ? x : ax.slice === 1 ? y : z);
                 rec.u.push(ax.u === 0 ? x : ax.u === 1 ? y : z);
                 rec.v.push(ax.v === 0 ? x : ax.v === 1 ? y : z);
@@ -504,6 +623,7 @@ export class ChunkMeshBuilder {
                 rec.sky.push(s0);
                 rec.blk.push(b0);
                 rec.ao.push(a0);
+                rec.col.push(c0);
                 continue;
               }
             }
@@ -518,6 +638,7 @@ export class ChunkMeshBuilder {
               const l = faceLight * AO_CURVE[a[c]];
               targetCol.push(l, l, l);
               targetLight.push(skyV[c], blkV[c]);
+              targetColor.push(colR[c], colG[c], colB[c]);
             }
             // UV：水面/侧面/底面使用世界坐标平铺（1 unit per tile，RepeatWrapping）
             // 非水方块用图集子区域
@@ -575,26 +696,28 @@ export class ChunkMeshBuilder {
 
     // B39 U-1：贪心合并实体方块面（顶点追加在逐面直推之后；顺序不影响渲染）
     for (let f = 0; f < 6; f++) {
-      if (gRec[f]) idx = this._emitGreedyFaces(f, gRec[f], positions, normals, uvs, colors, voxLight, tiles, indices, idx);
+      if (gRec[f]) idx = this._emitGreedyFaces(f, gRec[f], positions, normals, uvs, colors, voxLight, tiles, indices, idx, blockColors);
     }
 
     // 贪心合并水面（顶面），消除网格分界
-    wIdx = this._mergeWaterTops(waterTops, waterPositions, waterNormals, waterUvs, waterColors, waterVoxLight, waterIndices, wIdx, chunk);
+    wIdx = this._mergeWaterTops(waterTops, waterPositions, waterNormals, waterUvs, waterColors, waterVoxLight, waterIndices, wIdx, chunk, waterBlockColors);
 
     // 转 typed arrays（transferable；索引按需选 16/32 位省内存）
-    const pack = (pos, norm, uv, col, vl, ind, maxIdx, uvTile) => ({
+    // B60 R2：blockColors 是 0..255 的 Uint8（aBlockColor 走 normalized 顶点属性，3 字节/顶点）
+    const pack = (pos, norm, uv, col, vl, bcol, ind, maxIdx, uvTile) => ({
       position: new Float32Array(pos),
       normal: new Float32Array(norm),
       uv: new Float32Array(uv),
       color: new Float32Array(col),
       voxelLight: new Float32Array(vl),
+      blockColors: new Uint8Array(bcol),
       uvTile: uvTile ? new Float32Array(uvTile) : null,
       index: maxIdx > 65535 ? new Uint32Array(ind) : new Uint16Array(ind),
     });
     return {
       portalCells,
-      solid: positions.length ? pack(positions, normals, uvs, colors, voxLight, indices, idx, tiles) : null,
-      water: waterPositions.length ? pack(waterPositions, waterNormals, waterUvs, waterColors, waterVoxLight, waterIndices, wIdx) : null,
+      solid: positions.length ? pack(positions, normals, uvs, colors, voxLight, blockColors, indices, idx, tiles) : null,
+      water: waterPositions.length ? pack(waterPositions, waterNormals, waterUvs, waterColors, waterVoxLight, waterBlockColors, waterIndices, wIdx) : null,
       light: lightPos.length ? {
         position: new Float32Array(lightPos),
         normal: new Float32Array(lightNorm),
@@ -615,6 +738,8 @@ export class ChunkMeshBuilder {
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(g.uv, 2));
       geo.setAttribute('color', new THREE.Float32BufferAttribute(g.color, 3));
       geo.setAttribute('voxelLight', new THREE.Float32BufferAttribute(g.voxelLight, 2));
+      // B60 R2：方块光颜色（Uint8 normalized → shader 收到 0..1）
+      if (g.blockColors) geo.setAttribute('aBlockColor', new THREE.Uint8BufferAttribute(g.blockColors, 3, true));
       // B39 U-1：图集平铺参数（未合并面 (u0,v0,1,1)，合并面 (u0,v0,repU,repV)）
       if (g.uvTile) geo.setAttribute('aUvTile', new THREE.Float32BufferAttribute(g.uvTile, 4));
       // setIndex(原始 TypedArray) 会被 three 原样存为 geo.index（非 BufferAttribute），
@@ -635,6 +760,7 @@ export class ChunkMeshBuilder {
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(g.uv, 2));
       geo.setAttribute('color', new THREE.Float32BufferAttribute(g.color, 3));
       geo.setAttribute('voxelLight', new THREE.Float32BufferAttribute(g.voxelLight, 2));
+      if (g.blockColors) geo.setAttribute('aBlockColor', new THREE.Uint8BufferAttribute(g.blockColors, 3, true));
       geo.setIndex(new THREE.BufferAttribute(g.index, 1));
       meshes.water = new THREE.Mesh(geo, this.waterMaterial);
       meshes.water.position.set(chunk.cx * CHUNK_SIZE, 0, chunk.cz * CHUNK_SIZE);
@@ -666,7 +792,7 @@ export class ChunkMeshBuilder {
   // recs 为该方向"四角光照与 AO 全均一"的普通立方体面记录；按 slice 分组成平面后做二维贪心，
   // 合并区角点由种子格角点沿高位轴投影到区边界，顶点属性取种子格（区内全等 → 与逐面绘制逐像素等价）。
   // 返回推进后的顶点索引。
-  _emitGreedyFaces(f, recs, positions, normals, uvs, colors, voxLight, tiles, indices, startIdx) {
+  _emitGreedyFaces(f, recs, positions, normals, uvs, colors, voxLight, tiles, indices, startIdx, blockColors = null) {
     const ax = GREEDY_AXIS[f];
     const uDim = ax.u === 1 ? CHUNK_HEIGHT : CHUNK_SIZE;
     const vDim = ax.v === 1 ? CHUNK_HEIGHT : CHUNK_SIZE;
@@ -678,9 +804,11 @@ export class ChunkMeshBuilder {
     const uvAxis = FACE_UV_AXIS[f];
     const n = recs.slice.length;
     // 同组判据：同一图集条目（引用比较）+ 天光/方块光浮点全等 + AO 档位全等
+    // 同组判据：图集条目 + 天光/方块光 + AO + B60 颜色必须全等
     const same = (i, j) =>
       recs.uv[i] === recs.uv[j] && recs.sky[i] === recs.sky[j] &&
-      recs.blk[i] === recs.blk[j] && recs.ao[i] === recs.ao[j];
+      recs.blk[i] === recs.blk[j] && recs.ao[i] === recs.ao[j] &&
+      recs.col[i] === recs.col[j];
     let idx = startIdx;
 
     const bySlice = new Map();
@@ -734,6 +862,8 @@ export class ChunkMeshBuilder {
         const l = faceLight * AO_CURVE[recs.ao[r0]];
         const sky = recs.sky[r0];
         const blk = recs.blk[r0];
+        const colKey = recs.col[r0];
+        const qR = (colKey >> 16) & 255, qG = (colKey >> 8) & 255, qB = colKey & 255;
         for (let c = 0; c < 4; c++) {
           const corner = corners[c];
           const offU = corner[ax.u] === 1 ? w - 1 : 0;
@@ -746,6 +876,7 @@ export class ChunkMeshBuilder {
           normals.push(dir[0], dir[1], dir[2]);
           colors.push(l, l, l);
           voxLight.push(sky, blk);
+          if (blockColors) blockColors.push(qR, qG, qB);
         }
         uvs.push(uv.u0, uv.v0, uv.u0, uv.v1, uv.u1, uv.v0, uv.u1, uv.v1);
         // 纹理 u/v 各自的重复次数 = 合并区在该物理轴上的跨度
@@ -762,7 +893,7 @@ export class ChunkMeshBuilder {
   }
 
   // 贪心合并水面顶面，消除方块边界网格（B26 M2：按 y + 水位高度分层，仅同高合并）
-  _mergeWaterTops(waterTops, wPos, wNorm, wUv, wCol, wVLight, wIdx, startIdx, chunk) {
+  _mergeWaterTops(waterTops, wPos, wNorm, wUv, wCol, wVLight, wIdx, startIdx, chunk, wBlockColors = null) {
     if (waterTops.length === 0) return startIdx;
     const offX = chunk.cx * CHUNK_SIZE;
     const offZ = chunk.cz * CHUNK_SIZE;
@@ -816,9 +947,13 @@ export class ChunkMeshBuilder {
             const k = WATER_DEPTH_TINT[this._waterDepthAt(cxr, y, czr)] || WATER_DEPTH_TINT[WATER_DEPTH_TINT.length - 1];
             wCol.push(k[0], k[1], k[2]);
           }
-          // 顶点体素光：取每角上方格（空气）的光
+          // 顶点体素光：取每角上方格（空气）的光；B60 R2 同格颜色一并写入
           const cornerL = (cxr, czr) => {
             wVLight.push(this._skyAt(cxr, y + 1, czr) / 15, this._blockLAt(cxr, y + 1, czr) / 15);
+            if (wBlockColors) {
+              this._colorBytesAt(cxr, y + 1, czr, 0);
+              wBlockColors.push(this._colR[0], this._colG[0], this._colB[0]);
+            }
           };
           cornerL(x0, z0); cornerL(x0, z1); cornerL(x1, z0); cornerL(x1, z1);
           // UV：world-space 平铺，每世界单位 1 tile（水纹理 RepeatWrapping）
@@ -837,7 +972,7 @@ export class ChunkMeshBuilder {
   // 相邻门格薄片共面无缝拼合（替代旧 cross 对角双面：斜视角半透明锯齿 + FrontSide 背面整面消失）。
   // 薄片画正反两组索引（材质 FrontSide，双向可见）。孤立格（四周无门格）退化画正交双片。
   // 返回推进后的顶点索引。voxLight 非空时写入自身格光照（light mesh 传 null 跳过）。
-  addPortalPane(positions, normals, uvs, colors, indices, x, y, z, def, idx, voxLight) {
+  addPortalPane(positions, normals, uvs, colors, indices, x, y, z, def, idx, voxLight, blockColors = null) {
     const isPortal = (lx, ly, lz) => {
       const d = BlockRegistry.getById(this._solidAt(lx, ly, lz));
       return !!(d && d.renderType === 'portal');
@@ -850,6 +985,8 @@ export class ChunkMeshBuilder {
     const uv = this.atlasUV.get(texName) || { u0: 0, v0: 0, u1: 1, v1: 1 };
     const skyL = voxLight ? this._skyAt(x, y, z) / 15 : 0;
     const blkL = voxLight ? this._blockLAt(x, y, z) / 15 : 0;
+    if (blockColors) this._colorBytesAt(x, y, z, 0);
+    const cR = this._colR[0], cG = this._colG[0], cB = this._colB[0];
     for (const axis of panes) {
       const corners = axis === 'z'
         ? [[0, 0, 0.5], [0, 1, 0.5], [1, 0, 0.5], [1, 1, 0.5]]
@@ -859,6 +996,7 @@ export class ChunkMeshBuilder {
         normals.push(0, 1, 0);
         colors.push(1, 1, 1);
         if (voxLight) voxLight.push(skyL, blkL);
+        if (blockColors) blockColors.push(cR, cG, cB);
       }
       uvs.push(uv.u0, uv.v0, uv.u0, uv.v1, uv.u1, uv.v0, uv.u1, uv.v1);
       indices.push(idx, idx + 1, idx + 2, idx + 2, idx + 1, idx + 3); // 正面组（-z 侧可见）
@@ -870,7 +1008,7 @@ export class ChunkMeshBuilder {
 
   // 十字形渲染（火把/花）；voxLight 非空时写入自身格光照（发光体 light mesh 传 null 跳过）。
   // 返回推进后的顶点索引（2 交叉面共 8 顶点）。
-  addCross(positions, normals, uvs, colors, indices, x, y, z, def, idx, voxLight, tiles = null) {
+  addCross(positions, normals, uvs, colors, indices, x, y, z, def, idx, voxLight, tiles = null, blockColors = null) {
     const texName = def.side;
     const uv = this.atlasUV.get(texName) || { u0: 0, v0: 0, u1: 1, v1: 1 };
     const corners = [
@@ -879,12 +1017,15 @@ export class ChunkMeshBuilder {
     ];
     const skyL = voxLight ? this._skyAt(x, y, z) / 15 : 0;
     const blkL = voxLight ? this._blockLAt(x, y, z) / 15 : 0;
+    if (blockColors) this._colorBytesAt(x, y, z, 0);
+    const cR = this._colR[0], cG = this._colG[0], cB = this._colB[0];
     for (const cross of corners) {
       for (const [cx, cy, cz] of cross) {
         positions.push(x + cx, y + cy, z + cz);
         normals.push(0, 1, 0);
         colors.push(1, 1, 1);
         if (voxLight) voxLight.push(skyL, blkL);
+        if (blockColors) blockColors.push(cR, cG, cB);
       }
       uvs.push(uv.u0, uv.v0, uv.u0, uv.v1, uv.u1, uv.v0, uv.u1, uv.v1);
       if (tiles) for (let t = 0; t < 4; t++) tiles.push(uv.u0, uv.v0, 1, 1);
@@ -895,11 +1036,13 @@ export class ChunkMeshBuilder {
   }
 
   // 水平薄板渲染（睡莲）：顶面抬升 0.002 防与水面 z-fighting，正反双面索引；返回推进后索引（4 顶点）。
-  addFlat(positions, normals, uvs, colors, indices, x, y, z, def, idx, voxLight, tiles = null) {
+  addFlat(positions, normals, uvs, colors, indices, x, y, z, def, idx, voxLight, tiles = null, blockColors = null) {
     const texName = def.side;
     const uv = this.atlasUV.get(texName) || { u0: 0, v0: 0, u1: 1, v1: 1 };
     const skyL = voxLight ? this._skyAt(x, y, z) / 15 : 0;
     const blkL = voxLight ? this._blockLAt(x, y, z) / 15 : 0;
+    if (blockColors) this._colorBytesAt(x, y, z, 0);
+    const cR = this._colR[0], cG = this._colG[0], cB = this._colB[0];
     const yTop = y + 1.002;
     const corners = [
       [x + 0, yTop, z + 0], [x + 0, yTop, z + 1], [x + 1, yTop, z + 0], [x + 1, yTop, z + 1]
@@ -909,6 +1052,7 @@ export class ChunkMeshBuilder {
       normals.push(0, 1, 0);
       colors.push(1, 1, 1);
       if (voxLight) voxLight.push(skyL, blkL);
+      if (blockColors) blockColors.push(cR, cG, cB);
     }
     uvs.push(uv.u0, uv.v0, uv.u0, uv.v1, uv.u1, uv.v0, uv.u1, uv.v1);
     if (tiles) for (let t = 0; t < 4; t++) tiles.push(uv.u0, uv.v0, 1, 1);
@@ -922,13 +1066,15 @@ export class ChunkMeshBuilder {
   // UV：盒空间坐标即贴图比例（满幅面取整图、窄条面取对应切条，原版观感）；侧向 v 轴随 y 上升。
   // 贴边整体内缩 E：门板贴墙面/床贴地面时避免与邻格同平面 z-fighting。
   // 返回推进后的顶点索引（6 面 24 顶点）。voxLight 非空时写入自身格光照。
-  addBox(positions, normals, uvs, colors, indices, x, y, z, def, idx, voxLight, tiles = null) {
+  addBox(positions, normals, uvs, colors, indices, x, y, z, def, idx, voxLight, tiles = null, blockColors = null) {
     const { from, to } = def.shape;
     const E = 0.0008;
     const lo = [x + from[0] + E, y + from[1] + E, z + from[2] + E];
     const hi = [x + to[0] - E, y + to[1] - E, z + to[2] - E];
     const skyL = voxLight ? this._skyAt(x, y, z) / 15 : 0;
     const blkL = voxLight ? this._blockLAt(x, y, z) / 15 : 0;
+    if (blockColors) this._colorBytesAt(x, y, z, 0);
+    const cR = this._colR[0], cG = this._colG[0], cB = this._colB[0];
     for (let f = 0; f < 6; f++) {
       const face = FACES[f];
       const texName = faceTexName(def, face);
@@ -939,6 +1085,7 @@ export class ChunkMeshBuilder {
         normals.push(face.dir[0], face.dir[1], face.dir[2]);
         colors.push(1, 1, 1);
         if (voxLight) voxLight.push(skyL, blkL);
+        if (blockColors) blockColors.push(cR, cG, cB);
         // 盒空间 → UV 比例：与实体方块六面标准图案逐面对齐（u 表已含镜像补偿）
         // f: 0(+X)u=z 1(-X)u=1-z 2(+Y)u=1-z,v=x 3(-Y)u=z,v=x 4(+Z)u=1-x 5(-Z)u=x；侧向 v 随 y
         let fu, fv;

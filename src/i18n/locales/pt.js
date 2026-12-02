@@ -80,6 +80,7 @@ export const pt = {
   '水面真反射: {v}{h}': 'Reflexo real da água: {v}{h}',
   '太阳阴影: {v}{h}': 'Sombras do sol: {v}{h}',
   '软阴影: {v}{h}': 'Sombras suaves: {v}{h}',
+  '彩色方块光: {v}{h}': 'Luz colorida dos blocos: {v}{h}',
   '全屏: {v}': 'Tela cheia: {v}',
   '语言: {v}': 'Idioma: {v}',
   '语言': 'Idioma',

@@ -26,6 +26,7 @@ export const DEFAULT_SETTINGS = {
   gfxWaterReflection: true, // 完整档子开关：平面真反射（L4-A，镜像相机二次渲染场景）
   gfxShadows: true,    // 完整档子开关：太阳/月亮阴影贴图（L4-B，节流 shadow pass）
   gfxSoftShadow: true, // 完整档子开关：PCSS 软阴影（B59 R4；关掉走原生 3×3 PCF，更省）
+  gfxColoredLight: true, // 完整档子开关：彩色方块光（B60 R2；关掉回单一暖色 uTorchTint）
   sound: true,         // 音效总开关
   volume: 60,          // 0..100 主音量
   music: true,         // 音乐（BGM/环境风声）开关
@@ -61,6 +62,7 @@ export function loadSettings() {
         if (saved.gfxWaterReflection !== undefined) s.gfxWaterReflection = !!saved.gfxWaterReflection;
         if (saved.gfxShadows !== undefined) s.gfxShadows = !!saved.gfxShadows;
         if (saved.gfxSoftShadow !== undefined) s.gfxSoftShadow = !!saved.gfxSoftShadow;
+        if (saved.gfxColoredLight !== undefined) s.gfxColoredLight = !!saved.gfxColoredLight;
         if (saved.sound !== undefined) s.sound = !!saved.sound;
         if (saved.volume !== undefined) s.volume = clamp(Math.round(saved.volume), 0, 100);
         if (saved.music !== undefined) s.music = !!saved.music;
@@ -130,6 +132,12 @@ export function applySettings(game) {
   // B59 R4：PCSS 软阴影（完整档才有阴影贴图，低档恒 0 = 不参与）
   // 软阴影：完整档 ∧ 用户开关（关掉 = 原生 3×3 PCF，省一半 shadow 采样）
   VoxelLightUniforms.uShadowSoft.value = (caps.shadows && s.gfxSoftShadow !== false) ? 1 : 0;
+  // B60 R2：彩色方块光（完整档 ∧ 用户开关）——关掉时 world 释放色号数组，回到零内存与单一暖色
+  const coloredLight = !!(caps.coloredLight && s.gfxColoredLight !== false);
+  VoxelLightUniforms.uColoredLight.value = coloredLight ? 1 : 0;
+  if (game.world && typeof game.world.setColoredLight === 'function') {
+    game.world.setColoredLight(coloredLight);
+  }
   // 音频（惰性引擎：ctx 未解锁时只记状态，unlock 后生效）
   audio.setEnabled(s.sound);
   audio.setVolume(s.volume / 100);

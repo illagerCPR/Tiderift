@@ -357,12 +357,22 @@ export class World {
     return c.getBlockLightColor(gx - cx * CHUNK_SIZE, gy, gz - cz * CHUNK_SIZE);
   }
 
-  // 彩色方块光开关（B60）：由 Game 按 gfxCapabilities 在启动/切档时写入
+  // 彩色方块光开关（B60）：由 Game 按 gfxCapabilities ∧ 用户开关在启动/切档时写入。
+  // 关→开：已有区块必须重跑一次光照初始化（色号与亮度在同一次 BFS 里产生，不能只翻开关）；
+  // 开→关：直接释放色号数组回到零内存（网格顶点色不再被使用，uColoredLight=0）。
   setColoredLight(on) {
-    this.lightEngine.coloredLight = !!on;
-    if (on) return;
-    // 关闭时释放已有色号数组，回到零内存
-    for (const c of this.chunks.values()) c.lightColor = null;
+    const next = !!on;
+    if (!!this.lightEngine.coloredLight === next) return;
+    this.lightEngine.coloredLight = next;
+    if (!next) {
+      for (const c of this.chunks.values()) c.lightColor = null;
+      this.markAllDirty();
+      return;
+    }
+    for (const c of this.chunks.values()) {
+      this.lightEngine.initChunkLight(c);
+      c.dirty = true;
+    }
   }
 
   // 全部区块标记脏（视频设置改平滑光照/AO 后重建网格用）

@@ -18,15 +18,15 @@ export class MeshWorkerClient {
   }
 
   // 提交一次网格构建；caches 为副本，buffer 随消息转移
-  build(cx, cz, cache, skyCache, blockLCache, quality, version) {
+  build(cx, cz, cache, skyCache, blockLCache, colorCache, quality, version) {
     const id = this._nextId++;
     const w = this.workers[this._rr++ % this.workers.length];
     return new Promise((resolve, reject) => {
       this._pending.set(id, { resolve, reject });
-      w.postMessage(
-        { t: 'build', id, cx, cz, cache, skyCache, blockLCache, quality, version },
-        [cache.buffer, skyCache.buffer, blockLCache.buffer]
-      );
+      const msg = { t: 'build', id, cx, cz, cache, skyCache, blockLCache, quality, version };
+      const transfer = [cache.buffer, skyCache.buffer, blockLCache.buffer];
+      if (colorCache) { msg.colorCache = colorCache; transfer.push(colorCache.buffer); }
+      w.postMessage(msg, transfer);
     });
   }
 

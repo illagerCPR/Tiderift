@@ -106,15 +106,18 @@ export function evaluate(skyLevel, blockLevel, state, out = { r: 0, g: 0, b: 0 }
 export const GFX_TIERS = {
   off: {
     lightmap: false, waterFx: false, cloudShadow: false, atmosphere: false,
-    bloom: false, godRays: false, planarReflection: false, shadows: false
+    bloom: false, godRays: false, planarReflection: false, shadows: false,
+    coloredLight: false
   },
   basic: {
     lightmap: false, waterFx: true, cloudShadow: true, atmosphere: false,
-    bloom: false, godRays: false, planarReflection: false, shadows: false
+    bloom: false, godRays: false, planarReflection: false, shadows: false,
+    coloredLight: false
   },
   full: {
     lightmap: true, waterFx: true, cloudShadow: true, atmosphere: true,
-    bloom: true, godRays: true, planarReflection: true, shadows: true
+    bloom: true, godRays: true, planarReflection: true, shadows: true,
+    coloredLight: true
   }
 };
 

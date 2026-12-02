@@ -2204,6 +2204,7 @@ export class Game {
     builder._curChunk = chunk;
     builder._fillCache(chunk);
     builder._fillLightCaches(chunk);
+    builder._fillColorCache(chunk);
     builder._refreshOpaqueLUT();
     const version = ++this._meshBuildSeq;
     chunk._meshVersion = version;
@@ -2213,7 +2214,7 @@ export class Game {
     // 旧版回执无条件清 dirty，在途期间的重建请求被吞，边界面伪影残留（CW-1）
     chunk.dirty = false;
     mw.build(chunk.cx, chunk.cz,
-      builder._cache.slice(), builder._skyCache.slice(), builder._blockLCache.slice(),
+      builder._cache.slice(), builder._skyCache.slice(), builder._blockLCache.slice(), builder._colorCache.slice(),
       { smoothLighting: RenderQuality.smoothLighting, aoEnabled: RenderQuality.aoEnabled, greedyMesh: RenderQuality.greedyMesh },
       version)
       .then((out) => {

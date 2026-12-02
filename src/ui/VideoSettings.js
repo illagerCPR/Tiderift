@@ -196,6 +196,11 @@ export class VideoSettings {
       this.game.settings.gfxSoftShadow = this.game.settings.gfxSoftShadow === false;
       this._apply();
     });
+    // 彩色方块光（B60 R2：火把暖橙 / 海晶灯青 / 岩浆橙红；关掉回单一暖色）
+    mkRow('gfxColoredLight', gGfx).addEventListener('click', () => {
+      this.game.settings.gfxColoredLight = this.game.settings.gfxColoredLight === false;
+      this._apply();
+    });
     // 全屏（不持久化，按浏览器当前状态显示；归入"画面"组）
     this.fullscreenBtn = document.createElement('button');
     this.fullscreenBtn.className = 'cw-stone-btn';
@@ -260,6 +265,7 @@ export class VideoSettings {
     this.rows.gfxWaterReflection.textContent = t('水面真反射: {v}{h}', { v: onOff(s.gfxWaterReflection !== false), h: subHint });
     this.rows.gfxShadows.textContent = t('太阳阴影: {v}{h}', { v: onOff(s.gfxShadows !== false), h: subHint });
     this.rows.gfxSoftShadow.textContent = t('软阴影: {v}{h}', { v: onOff(s.gfxSoftShadow !== false), h: subHint });
+    this.rows.gfxColoredLight.textContent = t('彩色方块光: {v}{h}', { v: onOff(s.gfxColoredLight !== false), h: subHint });
     this.fullscreenBtn.textContent = t('全屏: {v}', { v: document.fullscreenElement ? t('开（点击退出）') : t('关（点击进入）') });
   }
 
