@@ -267,7 +267,13 @@ const VOXEL_LIGHT_SOLID_GLSL = [
   '  vec3 lv = max(skyC, torchC);',
   '  lv = uMinLight + (1.0 - uMinLight) * lv;',
   '  #ifdef USE_SHADOWMAP',
-  '  if (uShadowOn > 0.5 && receiveShadow && vVoxelLight.x > 0.01) {',
+  // B61：背光面（n·L<0）不查阴影贴图。方向项已把它压暗，阴影再乘上去等于给环境光打直射阴影；
+  // 而阴影贴图在方块顶面阶梯处相邻 texel 相差数格，接收面又与遮挡物只隔不到 1 格 →
+  // 逐 texel 的 lit/shadow 判定在阈值两侧来回翻，PCF 平均后表现为横向条纹（雪块等浅色面最明显）。
+  // 门控方向必须取「当前生效光源」：白天太阳、夜间月亮（SunShadow 在 dir.y<0 时取反），
+  // 直接用 sunD 会让月光阴影整体失效。
+  '  vec3 shadowL = sunD.y >= 0.0 ? sunD : -sunD;',
+  '  if (uShadowOn > 0.5 && receiveShadow && vVoxelLight.x > 0.01 && dot(nrmW, shadowL) > 0.0) {',
   '    float sraw;',
   '    if (uShadowSoft > 0.5) {',
   '      sraw = pcssShadow(directionalShadowMap[ 0 ], directionalLightShadows[ 0 ].shadowMapSize, directionalLightShadows[ 0 ].shadowBias, vDirectionalShadowCoord[ 0 ]);',

@@ -266,3 +266,40 @@ ACES 的 Input/Output 色域矩阵在中调**增强**饱和度，Neutral/AgX 是
 换曲线只会让天空更灰。正午仰视发白来自太阳光晕（相机正对太阳），属物理正确现象。
 **要加深天空蓝度请改 `SkyGradient.SKY_STOPS` 色值或太阳光晕强度，不要动色调映射曲线。**
 
+
+## B61 批次 —— 背光面阴影条纹（`gfxShadows` 的副作用）
+
+- **症状**：村庄空地 2×2 雪块墙的**朝东面**（背光，太阳在西 51°）出现水平条纹/斑马纹；
+  深色方块看不出来，雪块近白才暴露。
+- **复现**：拿玩家导出的 `.tidersave`（seed 1395291981）→ 解 gzip 取 `envelope.save` 写进
+  `.run/repro/save.json` → 页面 `localStorage.setItem('project-mc-save-1', …)` 后
+  `SaveSystem.load(1)` → `game.start(data.gamemode, data.seed, data, 1, data.cheatsEnabled)`，
+  再按 `data.player` 的 x/y/z/yaw/pitch 与 `data.sky.time` 还原机位（`dayLength=1e9` 冻结）。
+  169 区块约 30s 就绪。**这比自建空场景可靠得多**：空场景里没有真实遮挡物，压不出这个现象。
+- **按项切断（同机位，雪面逐行亮度 detStd / 极差）**：
+
+  | 变体 | detStd | 极差 | 结论 |
+  |---|---|---|---|
+  | 基线 | 5.42 | 24.0 | 有（周期 26/49/75px 谐波） |
+  | **关太阳阴影** | **1.24** | 11.3 | **消失**（亮度 133 → 164） |
+  | 关软阴影（走 three PCFSoft） | 4.17 | 18.8 | 仍在，周期不变 → **不是 PCSS** |
+  | `bias` / `normalBias` = 0 | 5.89 | 24.6 | 几乎不变 → 不是 acne |
+  | `uLightMode=0`（线性光） | 5.41 | 24.0 | 不变 → 不是 LUT 曲线 |
+  | `uCloudShadow=0` | 5.42 | 24.0 | 不变 → 不是云影 |
+  | 太阳移到东侧（time 0.35） | — | — | 该面变受光面 → 干净 |
+
+- **根因**：**阴影项被施加在背光面上**。背光面（`n·L<0`）本来只有环境光（方向项已压暗 0.42），
+  却仍然去查 shadow map；而读出的深度图在这个位置是**方块顶面阶梯**——实测那一行相邻 texel
+  相差 2~5 格（`193.5 / 196.7 / 192.8 / 198.3 / 281.9`），接收面与遮挡物却只隔 0.6~1 格，
+  于是逐 texel 的 `mapDepth < receiverDepth` 判定在阈值两侧来回翻，PCF 平均后就是横条纹
+  （周期 ≈1.5~3 texel）。雪块 albedo 近白 + `uShadowStrength=0.5` 才让它肉眼可见。
+- **修法**：`#ifdef USE_SHADOWMAP` 区内加门控 `dot(nrmW, shadowL) > 0`，其中
+  `shadowL = sunD.y >= 0.0 ? sunD : -sunD`（白天太阳 / 夜间月亮，与 `SunShadow.update` 在
+  `dir.y<0` 时取反一致）。**直接用 `sunD` 会让月光阴影整体失效**。实体材质
+  `EntityMaterial.js` 同源门控（`nrmE` / `shadowLE`）。
+- **实测效果**：同机位同区域 detStd **5.42 → 1.24**、极差 **24 → 11.3**、亮度 133 → 164 ——
+  与该面"关太阳阴影"**完全同级**；受光面的阴影逐字不变（门控对 `dot(n,L)>0` 恒真）。
+- **没有做的**：`* smoothstep(0, 0.12, ndl)` 的强度缩放会在晨昏改变所有掠射面的阴影浓度，
+  超出"修条纹"范围，留作后续单独立项。
+- **回归**：`tests/build61-shadow-backface.mjs`（17 断言：门控方向/位置/前置条件/实体同源/
+  负控"不得用 sunD 门控"/阴影式未误改/低档位零依赖）。改 GLSL 阴影块时必跑。

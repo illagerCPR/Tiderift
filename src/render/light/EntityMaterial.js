@@ -79,7 +79,9 @@ const FRAG_SHADE = [
   '                  + moonVis * (0.10 * ndlM - 0.26 * (1.0 - ndlM));',
   '  vec3 lv = uEntityLight * clamp(shade, 0.10, 1.45);',
   '  #ifdef USE_SHADOWMAP',
-  '  if (uShadowOn > 0.5 && receiveShadow && uEntitySky > 0.01) {',
+  // B61：与地形同源门控——背光面不查阴影贴图（方向项已压暗，再乘阴影只会在贴图阶梯上抖动）
+  '  vec3 shadowLE = sunD.y >= 0.0 ? sunD : -sunD;',
+  '  if (uShadowOn > 0.5 && receiveShadow && uEntitySky > 0.01 && dot(nrmE, shadowLE) > 0.0) {',
   '    float sraw = getShadow(directionalShadowMap[ 0 ], directionalLightShadows[ 0 ].shadowMapSize, directionalLightShadows[ 0 ].shadowBias, directionalLightShadows[ 0 ].shadowRadius, vDirectionalShadowCoord[ 0 ]);',
   '    lv *= 1.0 - (1.0 - sraw) * uEntitySky * uShadowStrength;',
   '  }',

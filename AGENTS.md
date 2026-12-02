@@ -129,6 +129,11 @@ agent-browser（实测 0.35.2，`npm i -g agent-browser`）是本项目的**第�
 - **B59 起的两档口径**（`uLightMode`）：完整档先查 `Lightmap` 的 16×16 曲线 LUT 再做 max（`LightingModel.js` 是唯一真相，含 `GFX_TIERS` 能力表）；关闭/基础档走**逐字保留的旧线性式**（画面必须逐像素不变）。改亮度曲线的唯一入口是 `LightingModel.skyLevelCurve / blockLevelCurve`，别在 shader 里另写一份。
 - **实体**：全部走 `src/render/light/EntityMaterial.js`（Basic + 同源注入），`entityLight.js` 只做采样。`Material.copy()` **不复制 `onBeforeCompile`**，克隆必须走 `cloneEntityMaterial()`；方块手持物模板的 `material` 是**六面数组**。
 - **彩色方块光（B60，完整档专属）**：`src/core/BlockLightColor.js` 是调色板唯一真相（16 色，每色归一化 max=1 保亮度；色号 0 = 未染色，值等于 `uTorchTint`）。`LightEngine` 在 `coloredLight` 打开时让色号随亮度 BFS 传播（色相不随距离衰减、同强度多源按调色板近似混合），存 `Chunk.lightColor`（Uint8Array，**懒分配**，关闭档永不分配）。网格每顶点写 `aBlockColor`（Uint8×3 normalized），shader 侧 `blkTint = mix(uTorchTint, vBlockColor, uColoredLight)` —— 关彩色时逐位等于旧式。**颜色必须参与贪心合并判据**，否则合并后色相错。切开关要对已有区块重跑 `initChunkLight`（色号与亮度同一次 BFS 产生）。
+- **阴影只作用于受光面（B61）**：`#ifdef USE_SHADOWMAP` 区的门控是 `dot(nrmW, shadowL) > 0`，
+  其中 `shadowL = sunD.y >= 0.0 ? sunD : -sunD`（白天太阳 / 夜间月亮，与 `SunShadow` 取反一致）。
+  背光面不查阴影贴图——方向项已把它压暗，再乘阴影只会在贴图阶梯上逐 texel 翻转，
+  在浅色面（雪块）上表现为横向条纹。**别把门控改回 `sunD`**（夜间月光阴影会整体失效），
+  也别为了"省事"在背光面补阴影。实体材质 `EntityMaterial.js` 有同源门控。
 - **昼夜与方向光**：`Game.update` 每帧只更新共享 uniform（`uDayLight`/`uSunTint`/`uSunDir`），时间流逝零网格重建。完整档方向光是"太阳 + 月亮"两路 N·L（不依赖阴影开关），地形与实体系数同源；夜间 shadow 相机自动切到 `-sunDir`。
 - **注入 GLSL 的铁律**：任何在片元里用到的 `uXxx` **必须在片元头里有 `uniform` 声明**——漏了会让整块 solid/water 网格静默消失（three 只打 console.error，node 套件与 window.onerror 都看不见）。`tests/build59-sky-atmos.mjs` 有对应绊线。
 - **调色板式验收**：完整档的观感指标（晨昏 R−B、天顶/地平线亮度差、过曝率、实体/地形一致性、月光影子、水深层次）与实测值见 `docs/agent-notes/rendering-lighting.md` 的 B59 节。
