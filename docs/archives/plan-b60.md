@@ -225,21 +225,39 @@ THREE.ShaderChunk.tonemapping_pars_fragment = src.replace(
 - chunk build 耗时对比基线（现 ≈7ms，仍须在 2 chunk/帧预算内）
 - 全量 `npm test` 绿
 
-### R3 · 色调映射曲线替换
+### R3 · 色调映射曲线替换 —— 实测后判定「不做」（2026-12-02）
 
-**新增** `src/render/ToneMap.js`：Neutral 曲线 GLSL + `installToneMap()`（见 §2.3）。
+**原计划**：换成 Khronos PBR Neutral，理由来自 B59 收尾时的判断「ACES 对高亮蓝去饱和，正午天空偏白」。
 
-**修改**：
-- `src/render/Renderer.js`：构造期调用 `installToneMap()`
-- 曝光重校：Neutral 没有 ACES 的 `/0.6` 放大，先量 A/B 平均亮度，再定 `toneMappingExposure`；
-  `src/render/PanoramaBake.js:352` 同步（全景烘焙直渲路径会一并走新曲线）
-- `tests/build60-tonemap.mjs`（注入后 ACES 分派点指向新曲线 / 未注入时源码不含 Neutral /
-  幂等 / `toneMappingExposure` 仍由 three 接管）
+**实测过程**：写了完整的 `ToneMap.js`（Neutral GLSL + 替换 `ShaderChunk.tonemapping_pars_fragment` 里
+ACES 分派点，覆盖 composer 与直渲两条路径），同机位（seed 42 / creative / `sky.time=0.5` /
+`pitch=0.9` 仰视天顶 / 隐藏主菜单）分别量三条曲线的天顶色与平均亮度：
 
-**红线**：仅完整档生效（关闭/基础档走 `NoToneMapping` 直渲，不受影响）。
+| 曲线 | 曝光 | 天顶 RGB | 饱和度 S | 平均亮度 |
+|---|---|---|---|---|
+| **ACES（现状）** | 1.00 | (162.9, 183.5, 214.4) | **0.240** | 119.7 |
+| Neutral | 1.45 | (192.1, 206.5, 217.9) | 0.118 | 131.9 |
+| Neutral | 1.00 | (170.7, 185.3, 198.0) | 0.138 | 104.5 |
+| AgX | 1.45 | (175.4, 180.9, 185.0) | 0.052 | 117.6 |
+| AgX | 1.00 | (161.3, 167.4, 172.4) | 0.064 | 105.1 |
 
-**验收**：正午（`sky.time = 0.5`，仰角 60°）天顶像素 HSV 饱和度上升、B 通道不再趋白；
-过曝率（像素 ≥0.99）不超过 B59 的 0.06%；夜晚与洞穴亮度不变差（±5%）；菜单全景背景与游戏内一致。
+**结论**：ACES 是三条曲线里保色最好的——它的 Input/Output 色域矩阵在中调会**增强**饱和度，
+而 Neutral / AgX 都是显式的「向中性靠拢」设计。B59 那句「ACES 致天空偏白」的假设**不成立**，
+换曲线只会让天空更灰。
+
+**进一步定位**：正午仰视（`pitch=0.9`）时相机正对太阳，天顶区的白色来自**太阳光晕**
+（`SkyGradient.sunHaloColor` + 太阳光本身的 bloom），属物理正确现象；把视角压到 `pitch=0.45`
+避开太阳后，画面看到的是地平线附近的雾层（实测 (131.5, 125.8, 124.1)，S=0.056），
+说明天顶↔地平线的分层本身工作正常，只是地平线色 `(0.66,0.82,0.98)` 本来就接近亮白。
+
+**决策**：按 D5 的回退规则**不替换曲线**（保留 ACES），`ToneMap.js` 与其套件一并撤除，
+不留死代码；本轮的净交付是上面这组实测数据与「偏白根因不在曲线」的结论。
+若将来仍想加强天空蓝度，正确入口是 `SkyGradient.SKY_STOPS` 的色值或太阳光晕强度，
+而不是色调映射曲线。
+
+**顺带记录的坑**：GLSL 里以双下划线开头的标识符属于保留字（`__acesFilmicLegacyToneMapping`
+直接让 fragment 编译失败、整屏黑屏），回滚用的旧函数已改名 `acesFilmicLegacyToneMapping` 的思路
+（本批未落地代码，仅备忘）。
 
 ### R4 · 发布构建去重 + 收尾
 
