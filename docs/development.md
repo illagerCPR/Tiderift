@@ -44,7 +44,7 @@ node --check <file>       # 语法检查（唯一可自动化验证手段）
 ```
 
 - 不走 `npm run dev`：`start.cmd`（Windows，最小化窗口标题 `vite-dev-server`）与 `start.sh`（Linux，`nohup` 后台常驻，日志 `dev-out.log` / `dev-err.log`）都直接后台拉起 `node node_modules/vite/bin/vite.js`。端口 5173 无响应时先 `status`，必要时 `restart`。
-- 无测试框架、无 lint、无 typecheck：修改后必须对每个改动文件执行 `node --check`，再用浏览器手测。
+- 无 lint、无 typecheck：修改后必须对每个改动文件执行 `node --check`；行为回归走 `npm test`（见下文「回归测试与 CI」），视觉类改动再手工确认一次。
 - 联机相关改动跑 `npm test`（CI 同款入口，跑前须 3001 空闲）。
 
 ## 项目结构
@@ -67,11 +67,14 @@ Tiderift/
 │   │   └── Ruins.js      # Build 35 D：遗迹机关定义推导、判定、状态机、解封写入与奖励定义
 │   ├── render/           # Renderer、ChunkMesh、Sky、SVGTextures、粒子/后处理/手持物/远端快捷栏
 │   │   └── GhostPreview.js # Build 35 E：纯视觉体素预览与超限包围盒降级
-│   ├── entity/           # Mob、MobManager、RemotePlayer(远端玩家)、WitherAI/DragonAI(Boss AI)
+│   ├── entity/           # Mob、MobManager、RemotePlayer(远端玩家)、LocalPlayerModel、WitherAI/DragonAI(Boss AI)
 │   ├── audio/            # AudioEngine（WebAudio 程序化合成音效/BGM/怪物语音）
 │   ├── workers/          # 地形生成 / 网格构建 Worker（主线程不卡顿）
 │   ├── ui/               # MenuScreen、HUD、Hotbar、InventoryScreen、ChatBox、BeaconScreen 等
-│   │   └── BlueprintScreen.js # Build 35 E：蓝图列表、两次框选捕获、预览控制与材料清单
+│   │   ├── BlueprintScreen.js # Build 35 E：蓝图列表、两次框选捕获、预览控制与材料清单
+│   │   ├── EmoteScreen.js     # B63：表情动作窗口（O 键；点选后播放并广播）
+│   │   └── direction.js       # B63：LTR/RTL 唯一收口点（贴边锚点镜像 / 钉 LTR / bidi 自动方向）
+│   ├── entity/anim/      # HumanoidAnimator、MobAnimator、Emotes（B63 表情姿态，纯数学）
 │   └── net/              # NetworkManager（联机客户端网络层）、playerColor（玩家配色）
 ├── server/               # 局域网房间服务器（Node + ws）
 │   ├── index.mjs         # 入口（http 管理面板 + WebSocket /ws，多房间管理 + /api 接口）
@@ -119,7 +122,16 @@ Tiderift/
 │       ├── ruins.md                      # 可动手解开的遗迹：机关机制、判定口径、房间账本与奖励链路
 │       ├── phenomena.md                  # 局部潮候与稀有景象：四维窗口、预兆、观测记录与一次性纪念
 │       └── ui-misc.md                    # 菜单 / 粒子 / UI / 音频 / 更名引用面
-├── .github/workflows/ci.yml  # CI：全量 node --check + build + 全套件
+├── scripts/
+│   └── release-notes.mjs # B63：按 Conventional Commits 生成 Release note（workflow 与本地共用）
+├── .github/workflows/
+│   ├── ci.yml            # CI：全量 node --check + build + 全套件
+│   ├── release.yml       # B63：推发布 tag 即构建 + 打包 dist + 生成说明 + 创建/更新 Release
+│   ├── deploy-pages.yml  # 推发布 tag 即部署在线试玩（GitHub Pages）
+│   └── docker.yml        # master / 推发布 tag 构建多架构镜像并推 GHCR
+├── CONTRIBUTING.md       # 提交规范、测试要求、发布流程（贡献者入口）
+├── README.md             # 面向玩家的中文说明
+├── README_en-US.md       # 对应英文版本（顶部语言选项互相指向）
 ├── start.cmd             # 开发/联机服务器启停脚本（Windows）
 ├── start.sh              # 开发/联机服务器启停脚本（Linux/macOS，对标 start.cmd）
 └── .gitignore
@@ -192,5 +204,22 @@ Tiderift/
 ### CI
 
 `.github/workflows/ci.yml`：push 到 master / PR / 手动触发时，在 `.nvmrc` 指定的 Node（当前 26）上 `npm ci`（前端与 server 各一次）→ 对 `src/`、`server/`、`tests/` 下全部 `.js` / `.mjs` 跑一遍 `node --check`（语法级全量兜底，任一文件失败即整步失败）→ `npm run build` → `./server/run-all-tests.sh`。CI 不写死套件与断言数量。
+
+### 发布（tag 驱动）
+
+一次发布 = 推一个 `beta-build-<X>` tag。`release.yml` 会自动完成「构建 → 打包 → 生成说明 → 创建 Release」：
+
+```bash
+git tag -s beta-build-<X> -m "Tiderift Beta Build <X>"
+git push origin master beta-build-<X>
+```
+
+- 说明由 `scripts/release-notes.mjs` 按 Conventional Commits 生成（提交规范见 [`../CONTRIBUTING.md`](../CONTRIBUTING.md)）；
+  本地预览：`node scripts/release-notes.mjs --tag beta-build-<X> --to HEAD`。
+- 产物：`tiderift-<tag>-dist.tar.gz`、`tiderift-<tag>-dist.zip`、`SHA256SUMS.txt`（`dist/` 顶层内容即站点根）。
+- 同一 tag 还会触发 `deploy-pages.yml`（在线试玩）与 `docker.yml`（`:beta-build-<X>` + `:latest` 镜像）。
+- **不要**用 `release: published` 做跨工作流联动：Release 由仓库 GITHUB_TOKEN 创建，而 GITHUB_TOKEN 触发的事件
+  不会再生 workflow run（GitHub 防递归规则），联动会静默失效——这正是三条流水线都以 tag push 为触发点的原因。
+- 版本常量 `src/version.js` 的 `BUILD` 必须与 tag 号一致（`release.yml` 会硬校验并在不一致时让发布失败）。
 
 批次踩坑备忘见 `docs/agent-notes/`（按主题分文件，改动对应子系统前先读）；局域网联机设计见 `docs/lan-multiplayer-design.md`。

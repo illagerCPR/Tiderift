@@ -208,7 +208,7 @@ agent-browser（实测 0.35.2，`npm i -g agent-browser`）是本项目的**第�
 
 - `src/core/SaveSystem.js`：localStorage 多槽位存档，`SAVE_PREFIX='project-mc-save-'`，`MAX_SAVE_SLOTS=6`，旧版无后缀键自动迁移到槽 1。API：`save(game, slot)` / `load(slot)` / `hasSave(slot)` / `listSaves()` / `deleteSave(slot)` / `findEmptySlot()`。
 - `Game.currentSlot` 跟踪当前槽位，`Game.start(mode, seed, loadData, slot=1)` 接受槽位参数。
-- `update()` 每 30 秒自动保存；F5 手动保存（注意要 `e.preventDefault()` 否则浏览器刷新）。
+- `update()` 每 30 秒自动保存；**F6** 手动保存（B20 起 F5 改为视角循环；保存键要 `e.preventDefault()` 否则浏览器刷新）。
 - `MenuScreen.js` 是三页主菜单（`page` 状态机：`main`/`single`/`lan`）：主页 = Logo + 「单人游戏」「局域网游戏」两颗石质大按钮 + 设置；单人页 = 6 个槽位列表（有存档显示模式/维度/时间/种子并可继续或删除，空槽用选定的模式+种子新建）+ 种子/模式/启用命令设置区；局域网页 = 昵称/服务器/房间名 + 创建/加入房间。`show()` 重置回主页。构造时默认 `display:flex`。按钮统一石质材质：模块级 `stoneSvgDataUri()`（确定性哈希噪点，同 BlockDefs `stoneTex` 风格）生成 data-URI 背景，构造期 `ensureMenuStyles()` 向 head 注入一次 `.cw-stone-btn` 样式表（hover/active/selected 伪类必须走 class，内联样式写不了）；页面导航与设置入口走构造期事件委托（render() 重建 innerHTML 无需重绑）。`setMpStatus` 暂存到 `mpStatus` 字段，非 LAN 页先存、进 LAN 页回显（DOM 存在时同步直更）。
 - `cheatsEnabled` 持久化字段：存档数据 `data.cheatsEnabled` 由 `SaveSystem.save` 在 `game.cheatsEnabled` 上读取，`listSaves()` 返回项含 `cheatsEnabled`；`MenuScreen` 单人页"启用命令"复选框 → `selectedCheats` 状态 → `onStart(mode,seed,loadData,slot,cheatsEnabled)` 第 5 参数 → `Game.start(mode,seed,loadData,slot=1,cheatsEnabled=false)` 第 5 参数；加载存档时由 `loadData.cheatsEnabled` 覆盖（`Game.start` 第 145-149 行：有 loadData 走 `loadData.cheatsEnabled`，否则走函数参数）。改 API 要同步这 5 处签名。
 - **B43 单人存档导出/导入**：`src/core/SaveTransfer.js`（纯逻辑）+ `SaveSystem` 增补 `exportSlotRaw / importData / rawSize`，V1→V2 迁移抽成 `normalizeSaveData`（`load` 与导入共用单点）。文件格式 `.tidersave` = gzip(信封 JSON `{ format:'tiderift-save', fileVersion:1, build, exportedAt, slot, save }`)，`save` 原样搬运、未知字段不丢；无 `CompressionStream` 的浏览器降级导出未压缩 `.json`，导入端兼容裸存档 JSON。**红线**：`save.version` 1/2 可入（V1 自动迁移），其它拒绝；`build > BUILD` 一律拒绝（旧客户端缺新方块 ID 会崩区块网格）；解压上限 32MB（流式累计防压缩炸弹）；未知方块 ID / 未注册物品名 / 非法坐标键丢弃并计数；`__proto__`/`prototype`/`constructor` 键跳过；`QuotaExceededError` 转 `'quota'` 不回抛；`createObjectURL` 必回收。UI 只在**主菜单单人页**（槽位「导出」+「⬆ 导入存档」+ 摘要选槽弹窗，覆盖已有槽需二次确认）；失败码 → 文案键映射 `SAVE_IMPORT_ERROR_KEYS`（`SaveTransfer` 导出，`tests/i18n-parity.mjs` 动态键表登记）。回归网 `tests/build43-save-transfer.mjs`。
@@ -227,6 +227,22 @@ agent-browser（实测 0.35.2，`npm i -g agent-browser`）是本项目的**第�
 - **B47 飞行前倾过渡**：`HumanoidAnimator` 的 `_flyLean`（`damp` + `FLY_LEAN_RATE=6`，速度按 `FLY_LEAN_REF=8` 归一化）替代旧的 `clamp(speed*0.03)` 直映——创造飞行 0↔12m/s 是输入直给，直映会让身体秒趴/秒起；实测单帧 ≤0.021rad、1s 到 0.32rad。仅 `flying` 时累积，地面高速不吃。
 - **B49 手持物品隐藏手臂**：`FirstPersonHand.currentName` 是唯一真相，`_syncArmVisible()` 单入口（`armMesh.visible = !currentName`）——`setItem` 在异步建模**之前**先切（切手当帧生效）、`update` 每帧自愈、`resetForWorld` 换存档复位（`currentName=undefined` + `_buildSeq++` 丢弃在途构建）。只切 `armMesh.visible`：B46 袖子是它的子节点随之隐藏（**别去动 `armOverlay.visible`**），`itemGroup` 不受影响。模板构建失败回退显示手臂。
 - 回归网 `tests/build44-anim-humanoid.mjs` + `tests/build44-anim-fp-hand.mjs` + `tests/build44-mob-rig.mjs` + `tests/build47-mob-death.mjs` + `tests/build47-fly-lean.mjs` + `tests/build49-debug-hand.mjs`（F3 调试屏 + 手持隐藏手臂）；浏览器截帧手法（自建平台 + `game.paused=true` 冻结帧 + 注意后台节流）见 `docs/agent-notes/animation.md` §七 / §九 / §十二。
+
+### 表情动作（B63）
+
+- **姿态在 `src/entity/anim/Emotes.js`（纯数学）**：`EMOTES` 六种预置（`wave/bow/cheer/dance/point/laugh`，**id 是联机载荷，只能追加不能改名**）、`emoteWeight` 起手/收势包络（0.24s / 0.32s，任何表情时长必须大于两者之和）、`emotePose(id,t,dur)` 返回绝对姿态。
+- **动作器只在最上层混合**：`HumanoidAnimator.startEmote(id)` / `stopEmote()` / `emoteId`；每帧在所有基础层（行走/腾空/游泳/飞行/蹲伏/落地/挖掘）之后按权重用 `mix` 接管姿态通道，`armSpreadL/R` 是**单臂**增量通道（`applyHumanoidPose` 相加到对称 `armSpread` 上）。不要把它写进基础层——那会让"边走边挥手"的手臂被步态正弦带偏。
+- **入口唯一**：`Game.playEmote(id)`（本地第三人称动作器 + `hud.showToast(t(label))` + `audio.emote()` + 联机 `net.sendEmote`）。窗口 `src/ui/EmoteScreen.js` 只负责选择；第一人称看不到自己，靠冒泡提示给反馈。
+- **联机**：`MSG.EMOTE` 纯新增消息（C2S `{id}` → 服务器 `isEmoteId` 白名单 + `broadcastDim` 转发不含本人 → 各端 `RemotePlayer.playEmote`），**不升 `PROTOCOL_VERSION`**、不进账本、不落盘；限速走 `chat` 档。
+- 回归网 `tests/build63-emote.mjs`。
+
+### 书写方向（LTR / RTL，B63）
+
+- **唯一收口点 `src/ui/direction.js`**：语言→方向映射只有 `RTL_LOCALES`（当前只有 `ar`）；`i18n` 的 `initLocale` / `setLocale` 各调一次 `applyLocaleDirection`，**界面代码不要自己判 `getLocale() === 'ar'`**。方向落在 `<html dir>` 上（flex 行、文本对齐、grid 排布随之镜像）。
+- **内联 `left/right` 不会被 `dir` 镜像**：贴边常驻元素必须用 `anchorToSide(el, 'left'|'right', offset)` 登记（方向变化时自动换成对侧 `left:auto`），不要再写死 `el.style.left`；已接线的有主菜单版本号/许可入口、HUD 版本号、InfoBar、DebugScreen、ChatBox（含输入框）、NoticeBanner。
+- **反向需求**：槽位顺序类（快捷栏 1..9、背包两条快捷栏行）用 `pinLtr(el)` 钉死；用户输入与聊天消息用 `autoDirection(el)` / `dir="auto"` 交给浏览器 bidi。间距类用逻辑属性（`margin-inline-end`、`border-inline-start-width`）。
+- **边界**：只影响 DOM 布局，不改 canvas 绘制（物品图标、头顶快捷栏精灵文字不镜像）、不进存档与协议。
+- 回归网 `tests/build63-rtl.mjs`。
 
 ## 代码风格
 
@@ -251,8 +267,8 @@ agent-browser（实测 0.35.2，`npm i -g agent-browser`）是本项目的**第�
 - **Dockerfile 必须 `COPY src ./src`**：`server/room.js`/`flow.js`/`furnace.js` 直接 `import '../src/…'`，依赖闭包 33 个文件且随功能增长，逐个列举会静默漏拷。反向也成立：`src/net/NetworkManager.js` 依赖 `server/protocol.js`，builder 阶段必须拷它。
 - **runtime 阶段零 `RUN`**：`RUN` 在目标架构执行，本地无 QEMU binfmt 时 arm64 直接 `exec format error`。所有准备放 `--platform=$BUILDPLATFORM` 的 builder/deps 阶段，runtime 只用 `COPY --chown=node:node` 落地（**漏 `--chown` 会 EACCES 读不了 src**）。
 - **健康检查用 `/admin`**：`/api/status` 在开启管理口令后返回 401，不能作探针。
-- **GHCR**：`.github/workflows/docker.yml` 在 push master / Release published 时构建推送，PR 只构建不推送；多架构 `linux/amd64,linux/arm64`。**首次推送后需人工在包设置确认 Public**，否则匿名拉取 401。
-- **发布触发的坑（B60 修）**：**不要**给 docker.yml 再加 `push: tags: ['beta-build-*']` —— 它与 `release: published` 的 `github.ref` 同为 `refs/tags/<tag>`，撞进同一个 `concurrency.group: docker-${{ github.ref }}` 且 `cancel-in-progress: true`，release 那条会把 tag push 那条取消，被取消的 run 计入 commit checks，发布后仓库首页显示红叉。现在镜像只由 Release published 构建一次；`beta-build-<X>` 镜像 tag 靠 metadata 的 `type=raw,value=${{ github.event.release.tag_name }},enable=${{ github.event_name == 'release' }}` 生成（`type=ref,event=tag` 已失效）。
+- **GHCR**：`.github/workflows/docker.yml` 在 push master / 推发布 tag（`beta-build-*`）时构建推送，PR 只构建不推送；多架构 `linux/amd64,linux/arm64`。**首次推送后需人工在包设置确认 Public**，否则匿名拉取 401。
+- **发布触发的坑（B60 修 → B63 再改）**：**同一条流水线绝不能同时挂 `push: tags: ['beta-build-*']` 与 `release: published`** —— 两者 `github.ref` 同为 `refs/tags/<tag>`，撞进同一个 `concurrency.group` 且 `cancel-in-progress: true`，后到的那条会取消前者，被取消的 run 计入 commit checks，仓库首页显示红叉。B63 起 Release 由 `release.yml` 用仓库 `GITHUB_TOKEN` 创建，而 **GITHUB_TOKEN 触发的事件不会再生 workflow run**（GitHub 防递归规则），`release: published` 收不到自动创建的那条 Release —— 所以三条流水线（release / deploy-pages / docker）统一以 **tag push** 为触发点，各挂一条，互不取消。镜像 tag 用 `type=raw,value=${{ github.ref_name }},enable=${{ startsWith(github.ref, 'refs/tags/') }}`（`github.event.release.*` 已不再存在，别再用）。
 - 防回退细节见 `docs/agent-notes/docker.md`。
 
 ## 局域网联机（LAN 多人，阶段 0-11 已完成）
@@ -287,9 +303,10 @@ LAN 联机阶段 0-11 已全部完成（`https://github.com/illagerCPR/Tiderift.
 - 版本常量唯一来源 `src/version.js`（`BUILD` 数字 + `VERSION_LABEL` 模板）：递增版本只改这一个数字，其他地方一律引用常量，禁止硬编码版本文本。
 - **版本号同步纪律（2026-09-13 补强）**：每次变动版本号（BUILD 递增）**必须在同一批次提交内更新 `src/version.js` 的 `BUILD`**——主界面与游戏内左下角均引用 `VERSION_LABEL` 常量自动跟随，改常量即改界面，勿漏；发布 Release 前先核对 `src/version.js` 的 BUILD 数值 = 目标 Build 号（曾发生连发 3 个 Release 而常量停在 1、界面显示与实际版本脱节的失误）。
 - 显示规则：主界面（`MenuScreen.versionEl`）与游戏内（`Hud.versionTag`）**左下角**常驻文本 `Tiderift Beta Build X`，格式勿改；新增 UI 不得遮挡/移除该元素（主菜单元素挂 body 勿挂 `MenuScreen.el`——`render()` 重建 innerHTML 会清除）。
-- 发布：每批 CI 绿后 `gh release create beta-build-<X> --repo illagerCPR/Tiderift --title "Tiderift Beta Build <X>" --notes "<本批内容简述>"`，tag 指向已绿的 master 提交（B29 前的 tag 为 `alpha-build-1..28`，保留不改）。
-- **GitHub Pages 部署（2026-11-02 起）**：部署已从 `ci.yml` 拆出，由 `.github/workflows/deploy-pages.yml` 在 **Release 发布（`release: published`）** 时触发，产物取自该 tag 指向的提交；push master 只跑 CI、不再部署，**未发 Release 的批次不会更新线上站点**。`github-pages` 环境策略 = 分支 `master` + tag `*`（版本号命名规则变更无需改环境配置；`*` 不跨 `/`，将来若用 `release/1.0` 这类 tag 需补 `*/*`）。手动补发/回滚：`gh workflow run deploy-pages.yml --repo illagerCPR/Tiderift --ref <tag 或 master>`。
-- **发布授权（2026-10-23 用户确认）**：只要**本轮计划文件/交付计划已明确安排该 Release**（如 `docs/archives/new-horizon-plan-b34.md` 写明某轮发布 `beta-build-X`），CI 全绿后即**直接 `git tag -s` + push tag + `gh release create`，无需再向用户逐次确认**；计划未提及发布时才需要先问。
+- 发布（B63 起自动化）：每批 CI 绿后 `git tag -s beta-build-<X> -m "Tiderift Beta Build <X>"` + `git push origin beta-build-<X>`，tag 指向已绿的 master 提交（B29 前的 tag 为 `alpha-build-1..28`，保留不改）。推 tag 即触发 `.github/workflows/release.yml`：构建 → 打包 `dist`（`.tar.gz` + `.zip` + `SHA256SUMS.txt`）→ `scripts/release-notes.mjs` 按 Conventional Commits 生成说明 → `gh release create/edit` 创建或更新 Release 并上传产物。**不要再手工 `gh release create`**（手工创建的 Release 没有产物、也不会重新生成说明）；补发就重跑 Release 工作流（dispatch 时选择目标 tag）。`release.yml` 会硬校验 `src/version.js` 的 `BUILD` 与 tag 号一致，不一致直接失败——这是旧的"常量没升却发了版"失误的自动防线。
+- **GitHub Pages 部署（2026-11-02 起；B63 改触发）**：部署已从 `ci.yml` 拆出，由 `.github/workflows/deploy-pages.yml` 在 **推送发布 tag（`push: tags: beta-build-*`）** 时触发，产物取自该 tag 指向的提交；push master 只跑 CI、不再部署，**不打 tag 的批次不会更新线上站点**。不要改回 `release: published`（GITHUB_TOKEN 防递归，收不到自动创建的 Release）。`github-pages` 环境策略 = 分支 `master` + tag `*`（版本号命名规则变更无需改环境配置；`*` 不跨 `/`，将来若用 `release/1.0` 这类 tag 需补 `*/*`）。手动补发/回滚：`gh workflow run deploy-pages.yml --repo illagerCPR/Tiderift --ref <tag 或 master>`。
+- **发布授权（2026-10-23 用户确认；B63 起流程简化）**：只要本轮交付已明确包含发布（用户点名"这一轮要发版"，或计划写明某轮发布 `beta-build-X`），CI 全绿后即**直接 `git tag -s` + push tag**（发布说明与产物由工作流生成），无需再向用户逐次确认；计划未提及发布时才需要先问。
+- **文档过时检查（2026-12-12 用户要求）**：**打 tag 之前必须通读并核对会过时的内容**——README（中英两版）的键位表/功能条目/已知限制/语言与 RTL 说明、`docs/development.md` 的命令与发布流程、AGENTS.md 的版本号与触发口径；发现过时内容就在同一批次里改掉，别让发布页与文档互相矛盾。
 - **更名落地（B29）**：游戏内显示名/README/徽章/package.json 已改 Tiderift；仓库已 `gh repo rename`（旧 URL GitHub 自动重定向）；**本地工作区目录名 `project-mc` 保留不改**；`res/logo-tiderift-js-edition.png` 为当前 logo（旧 logo-cubeworld 素材保留未引用）。
 
 后续候选（见 `docs/lan-multiplayer-design.md` §11 阶段 12）：Tab 玩家列表面板、服务器性能面板（消息速率图表）、房间私聊/队伍分组 —— 三项**已交付 Build 38**（计划与交付记录见 `docs/archives/lan-stage12-plan-b38.md`）；「远端玩家盔甲外观同步」**已废弃**（2026-10-23）。另：U-1 实体方块贪心合并**已交付 Build 39**（基线口径改为硬件无关指标，见 `docs/archives/render-greedy-plan-b39.md`）。
@@ -317,6 +334,24 @@ LAN 联机阶段 0-11 已全部完成（`https://github.com/illagerCPR/Tiderift.
 
 **Build 62 · 六项体验修复（已交付，2026-12-02）**：① 创造/旁观玩家不再是索敌目标（`Player.setMode` 的 `onModeChange` → `MobManager.clearHostileTargets` 同帧清理 + `Mob.update` 每帧兜底；三个 Boss AI 各自回中立态）② 命令面板「教程与成就」解锁/锁定（**锁定＝冻结**，不是单纯清空——见 `progress.md` §十一）③ 创造模式右键工作台改走 3×3 工作台形态（`InventoryScreen.render` 的 `craftSize===3` 分支排在模式分流之前）④ 主界面移除副标题与键位块、皮肤按钮改 T 恤图样 ⑤ 左 Shift 蹲伏（状态/移速/眼高/蹲姿动画/1.5 碰撞高度/站起检查/联机 `sneak` 字段）**+ R3 潜行防坠边** ⑥ favicon 换 16×16 像素水方块（SVG + 32px PNG）。回归网 `tests/build62-mob-target.mjs` / `build62-progress-lock.mjs` / `build62-sneak.mjs` / `build62-ui.mjs`；防回退见 `mobs-entities.md`（B62 节）、`progress.md`（§十一）、`animation.md`（§12.4）、`movement.md`（新文档）、`ui-misc.md`（B62 节）。
 
+**Build 63 · 表情动作 / 阿拉伯语 RTL / 文档规范化 / 发布自动化（已交付，2026-12-12）**：
+① **表情动作**：`src/entity/anim/Emotes.js`（六种预置纯数学姿态 + 包络权重）+ `HumanoidAnimator` 最上层接管通道
+（`startEmote`/`stopEmote`/`emoteId`，新增 `armSpreadL/R` 单臂增量通道）+ `src/ui/EmoteScreen.js`（O 键窗口，点选即播）
++ `Game.playEmote` 唯一入口（本地第三人称 + 冒泡提示 + `audio.emote()` + 联机广播）+ `MSG.EMOTE` 纯新增消息
+（服务器 `isEmoteId` 白名单 + 同维度转发、chat 限速档、不升协议版本、不进账本）。
+② **阿拉伯语 RTL**：`src/ui/direction.js` 为唯一收口点（`RTL_LOCALES` / `applyLocaleDirection` / `anchorToSide` /
+`pinLtr` / `autoDirection`），`i18n` 的 `initLocale`/`setLocale` 接线；贴边常驻 UI 全部改锚点登记
+（主菜单版本号与许可入口、HUD 版本号、InfoBar、DebugScreen、ChatBox 与输入框、NoticeBanner）；
+快捷栏与背包快捷栏行钉 LTR；聊天消息与输入框走 `dir="auto"`。
+③ **文档规范化**：新增 `README_en-US.md`（与中文 README 互加语言选项）、`CONTRIBUTING.md`（Conventional Commits
+提交规范 / 测试要求 / 发布流程）、`.github/PULL_REQUEST_TEMPLATE.md` 与三种 Issue 表单；README 清理过时内容
+（F5→F6 键位、补 O/N/B/G、方块与物品数、阿拉伯语 RTL 说明、Docker 触发口径）；`docs/development.md` 补发布章节。
+④ **发布自动化**：`scripts/release-notes.mjs`（确定性生成说明，支持 `--log` 离线解析）+ `.github/workflows/release.yml`
+（推 tag → 构建 → 打包 tar.gz/zip/SHA256SUMS → 生成说明 → 创建/更新 Release）；`deploy-pages.yml` 与 `docker.yml`
+改由 tag push 触发（GITHUB_TOKEN 防递归规则，见「Docker 部署」节的发布触发坑）。
+回归网 `tests/build63-emote.mjs` / `build63-rtl.mjs` / `build63-release-notes.mjs`；防回退见 `animation.md`（表情动作节）、
+`ui-misc.md`（B63 书写方向节）、`multiplayer.md`（表情消息）。
+
 ## 批次备忘索引（按需必读，防回退）
 
 本文件只保留每轮会话必需内容；各批次踩坑备忘已按主题搬到 `docs/agent-notes/`（原文搬移未改写）。**改动对应子系统前必须先读对应文件**；新批次备忘写入对应主题文件并同步更新下表，禁止直接追加到本文件（全局级陷阱除外）。
@@ -333,8 +368,8 @@ LAN 联机阶段 0-11 已全部完成（`https://github.com/illagerCPR/Tiderift.
 | `docs/agent-notes/survival-items.md` | P0 燧石/打火石/黑曜石、P1 挖掘/盔甲/经验、P2 床/掷眼、P3 桶/弓/耕种、B27 床/门/活板门形制（状态 ID 家族/shape AABB/睡眠体验）、B30 水中上岸助推 + 氧气原版口径、B42 自动跳跃设置门控（只对玩家/怪物恒开/水中助推不受控）、B48 开门 `passable` 可通行 + 小台阶 0.6 + TNT 激活/引信/爆炸/表现 | 生存机制、工具/盔甲/食物、合成/掉落、门/床形制与碰撞、开门通行、游泳/氧气、自动跳跃与台阶抬升、TNT |
 | `docs/agent-notes/mobs-entities.md` | 怪物系统总备忘、受击反馈、被动动物/末影人、阶段 7 建模、阶段 8 朝向贴图、B57 敌对生物局部寻路（1 格台阶跳速 9/2 格挡墙轴向绕行/宽体采样/卡住换边）、B62 创造/旁观玩家不再是索敌目标（旧目标当场释放/Boss 各自回中立态） | 怪物/生物/AI/建模、实体物理 |
 | `docs/agent-notes/rendering-lighting.md` | 光照视觉增强（反射/云影/泛光/体积光）、阶段 9 材质重绘、Idea-3B-② 网格 Worker、B28 方块材质（定向面/多面纠偏/状态家族）、B29 方块图标等轴三面（BlockIcon 统一入口）、B39 U-1 实体方块贪心合并（判据/`aUvTile`/`fract` 图集平铺/`uAtlasSpan`）、B40 贪心合并 u/v 轴写反导致贴图拉伸的修复与 Worker 质量开关下发、B41 皮肤六面纠偏 + legacy 64×32 镜像补位 + 第一人称手臂长轴/UV/朝向、B49 渲染统计口径（`info.autoReset=false` + 帧首 `resetStats()`，多 pass 累计） | 渲染、光照视觉、材质、后处理、网格构建、方块贴图、皮肤 UV、UI 图标链、区块几何与 UV |
-| `docs/agent-notes/multiplayer.md` | 阶段 5 插值/鉴权、阶段 6 手持物/掉落物/观战、阶段 10 3D 手持/快捷栏/归属锁/多账号、阶段 11 挥动联动/头顶快捷栏/白名单权限/抖动、Idea-3C 玩家档案、Idea-4A 房间开关、B30 轮 5 服务端打磨（落盘节流/回放打包/协议版本/限速扩档/皮肤代理加固/心跳活读/入口防御）、B36 F-1 漏斗与容器搬运（服务器权威节拍`flowSweep`/两条同步路径分界 `container_deny`/漏斗索引两端同构/64 上限与 `flowEnabled``flowIntervalMs`）、B36 F-2 熔炉进出料与生产链（熔炉账本与快照/`FURNACE_SET` 权威进度/客户端只显示/漏斗进出料路由/挖毁散落）、B38 L1 玩家列表数据通道（`player_state.rtt` 透传 + `_roster` 名单）、B38 L2 消息速率统计（`server/stats.js` + `sendTo` 单漏斗 + `/api/stats` + 面板折线）、B38 L3 私聊与队伍（`CHAT.ch` 分流 + `TEAM_*`/`TEAMS` 会话级队伍）、B48 TNT 联机口径（`tnt_primed` 走 block_set / 引信各端本地 / 爆炸改动走 `BLOCK_SET_BATCH`） | 联机协议、插值、掉落物、管理面板、玩家档案、房间开关、落盘与回放、握手版本、容器与漏斗搬运、消息速率统计 |
-| `docs/agent-notes/ui-misc.md` | B62 工作台形态 / 主界面精简 / 网页图标 + CubeWorld 改造（改名/全景/粒子/物品重绘/视频设置）、JEI 伴随面板、命令面板、UI 子系统、Idea-3A 音频底座、B29 更名 Tiderift 落地 + 创造栏技术性方块过滤、B30 轮 6 光标层归一（CursorOverlay）与世界输入门控、B30 轮 8 步 8 鼠标交互域迁出（InteractionController + 点击消费协议）、B41 灵魂出窍相机（位姿 override/lookTarget/区块锚点与身体区块常驻）与皮肤来源链（crossOrigin/镜像候选）、B42 命令面板三段式布局与设置面板更名/自动跳跃行、B43 单人存档导出/导入（gzip 信封/净化红线/跨版本拒绝/菜单接线）、B45 盔甲槽空槽纹样（有物品即隐藏、`slotBackdrop` 单一入口）、B49 F3 调试信息屏（无背景框/标签恒英文/10Hz 节流/InfoBar 让位/渲染统计帧首清零）、B57 创造栏固定高度（页签切换不跳动）与回响条/翅翼去重叠 | 菜单/设置（原视频设置）、粒子、UI 界面、作弊面板、命令面板布局、灵魂出窍、皮肤面板、音频、更名引用面、创造物品栏、鼠标交互域（点击消费协议）、存档导出/导入、物品栏槽位底纹 |
+| `docs/agent-notes/multiplayer.md` | 阶段 5 插值/鉴权、阶段 6 手持物/掉落物/观战、阶段 10 3D 手持/快捷栏/归属锁/多账号、阶段 11 挥动联动/头顶快捷栏/白名单权限/抖动、Idea-3C 玩家档案、Idea-4A 房间开关、B30 轮 5 服务端打磨（落盘节流/回放打包/协议版本/限速扩档/皮肤代理加固/心跳活读/入口防御）、B36 F-1 漏斗与容器搬运（服务器权威节拍`flowSweep`/两条同步路径分界 `container_deny`/漏斗索引两端同构/64 上限与 `flowEnabled``flowIntervalMs`）、B36 F-2 熔炉进出料与生产链（熔炉账本与快照/`FURNACE_SET` 权威进度/客户端只显示/漏斗进出料路由/挖毁散落）、B38 L1 玩家列表数据通道（`player_state.rtt` 透传 + `_roster` 名单）、B38 L2 消息速率统计（`server/stats.js` + `sendTo` 单漏斗 + `/api/stats` + 面板折线）、B38 L3 私聊与队伍（`CHAT.ch` 分流 + `TEAM_*`/`TEAMS` 会话级队伍）、B48 TNT 联机口径（`tnt_primed` 走 block_set / 引信各端本地 / 爆炸改动走 `BLOCK_SET_BATCH`）、B63 表情消息（`EMOTE` 纯新增/白名单转发/chat 限速档/不落盘） | 联机协议、插值、掉落物、管理面板、玩家档案、房间开关、落盘与回放、握手版本、容器与漏斗搬运、消息速率统计 |
+| `docs/agent-notes/ui-misc.md` | B63 书写方向（LTR/RTL 收口点、贴边锚点镜像、钉 LTR 与 bidi）+ B62 工作台形态 / 主界面精简 / 网页图标 + CubeWorld 改造（改名/全景/粒子/物品重绘/视频设置）、JEI 伴随面板、命令面板、UI 子系统、Idea-3A 音频底座、B29 更名 Tiderift 落地 + 创造栏技术性方块过滤、B30 轮 6 光标层归一（CursorOverlay）与世界输入门控、B30 轮 8 步 8 鼠标交互域迁出（InteractionController + 点击消费协议）、B41 灵魂出窍相机（位姿 override/lookTarget/区块锚点与身体区块常驻）与皮肤来源链（crossOrigin/镜像候选）、B42 命令面板三段式布局与设置面板更名/自动跳跃行、B43 单人存档导出/导入（gzip 信封/净化红线/跨版本拒绝/菜单接线）、B45 盔甲槽空槽纹样（有物品即隐藏、`slotBackdrop` 单一入口）、B49 F3 调试信息屏（无背景框/标签恒英文/10Hz 节流/InfoBar 让位/渲染统计帧首清零）、B57 创造栏固定高度（页签切换不跳动）与回响条/翅翼去重叠 | 菜单/设置（原视频设置）、粒子、UI 界面、作弊面板、命令面板布局、灵魂出窍、皮肤面板、音频、更名引用面、创造物品栏、鼠标交互域（点击消费协议）、存档导出/导入、物品栏槽位底纹 |
 | `docs/agent-notes/movement.md` | B62 蹲伏（`_updateSneaking` 状态机/移速 ×0.3/眼高与 AABB 高度口径/潜行防坠边/站立空间检查） | 改动 `Physics.collide|moveAxis`、`Player.eyeHeight|height|setSneaking`、`Game._updateSneaking`、任何"从眼睛出发"或"玩家 AABB 高度"的代码时 |
 | `docs/agent-notes/progress.md` | B58 教程与成就（章节/成就定义表与条件 DSL、事件接线表、`progress` 存档字段与换维透传、额外内容闸口、横幅队列与音效、手册界面生命周期、固定高度 grid 的 `align-content` 陷阱） | 改 Tutorial/Achievements/ProgressState/ProgressSystem/GuideScreen/NoticeBanner/NoticeQueue、进度存档或创造栏网格布局时 |
 | `docs/agent-notes/journal.md` | B34 A 四界游记（探索揭图/遗迹发现/碑文回看/个人与房间共享标记） | 改动 Journal/JournalScreen/N 键、共享标记协议、房间账本或 `roomSnapshot` 时 |
@@ -343,6 +378,6 @@ LAN 联机阶段 0-11 已全部完成（`https://github.com/illagerCPR/Tiderift.
 | `docs/agent-notes/blueprints.md` | B35 E 建筑蓝图与材料清单（描述式模型/RLE 规范形式/只读已加载区块的捕获/预览资源释放/材料统计口径/`blueprint_*` 房间账本与限速） | 改动 Blueprints/GhostPreview/BlueprintScreen、`blueprint_*` 协议、蓝图快照或材料统计时 |
 | `docs/agent-notes/phenomena.md` | B37 G 局部潮候与稀有景象（四维窗口与 60 秒预兆/观测累计与一次性纪念/粒子表现与开关/红线与接线点） | 改动 `Phenomena`/`PhenomenaView`、`Journal` 的 `phenomena` 桶、`tide_plaque` 方块或潮候音效时 |
 | `docs/agent-notes/ruins.md` | B35 D 可动手解开的遗迹（三种机关机制与判定口径/键与锚点推导/轮询节流与目标集扫描/`ruin_*` 房间账本与领取去重/奖励三件套与蓝图生成/结构密度调参） | 改动 Ruins.js、三种机关结构几何、`ruin_*` 协议、遗迹奖励或游记里的遗迹状态时 |
-| `docs/agent-notes/animation.md` | B62 蹲伏姿态（crouch 权重/躯干下沉与屈腿/三种不蹲语境/联机 sneak）+ B44 动作系统：第一轮玩家（HumanoidAnimator 相位=位移积分/五状态权重/落地包络/符号约定、bodyRoot、第一人称 HandPose、`player_state.sprint`）+ 第二轮怪物骨架（按 part 拆几何/pivot 规则/六种体型模板/装配陷阱/追视与攻击受击）+ B45 转身平滑（`displayYaw` 期望/渲染朝向分离、`YawTurn.turnToward`、逐类型 turnRate）+ B46 第一人称手臂二层皮肤（overlay UV 区域/共享 `overlayScaleFactor`/alphaTest/换肤释放）+ B47 类原版死亡动画（`DeathPose` 侧倒 sqrt 缓动/bodyRoot.rotation.z/去缩放自旋淡出）+ 飞行前倾过渡（`_flyLean` 阻尼/帧率无关） | 改动 `HumanoidAnimator`/`fpHandPose`/`RemotePlayer`/`LocalPlayerModel`/`FirstPersonHand`/`MobRig`/`MobAnimator`/`YawTurn`/`PlayerSkin`、动手臂腿部躯干姿态或皮肤分层、改 `player_state`、怪物装配或转身朝向时 |
+| `docs/agent-notes/animation.md` | B63 表情动作（六种预置/包络权重/最上层接管/单臂外展通道/联机广播）+ B62 蹲伏姿态（crouch 权重/躯干下沉与屈腿/三种不蹲语境/联机 sneak）+ B44 动作系统：第一轮玩家（HumanoidAnimator 相位=位移积分/五状态权重/落地包络/符号约定、bodyRoot、第一人称 HandPose、`player_state.sprint`）+ 第二轮怪物骨架（按 part 拆几何/pivot 规则/六种体型模板/装配陷阱/追视与攻击受击）+ B45 转身平滑（`displayYaw` 期望/渲染朝向分离、`YawTurn.turnToward`、逐类型 turnRate）+ B46 第一人称手臂二层皮肤（overlay UV 区域/共享 `overlayScaleFactor`/alphaTest/换肤释放）+ B47 类原版死亡动画（`DeathPose` 侧倒 sqrt 缓动/bodyRoot.rotation.z/去缩放自旋淡出）+ 飞行前倾过渡（`_flyLean` 阻尼/帧率无关） | 改动 `HumanoidAnimator`/`fpHandPose`/`RemotePlayer`/`LocalPlayerModel`/`FirstPersonHand`/`MobRig`/`MobAnimator`/`YawTurn`/`PlayerSkin`、动手臂腿部躯干姿态或皮肤分层、改 `player_state`、怪物装配或转身朝向时 |
 
 历史高危 bug 快查（细节见对应主题文件）：`EntityPhysics.moveAxis` z 轴碰撞回退曾误用 `bx` 致实体瞬移（回退坐标必须取当前轴 `bc`，勿回退）；`Mob` 攻击分流用 `target.isMob` 鸭子标记而非 instanceof（HMR 双模块实例下 instanceof 失效）；`NetworkManager` 重连必须 `JOIN_ROOM { room: this.room }`（空 payload 会静默掉进 default 房，两端数据对不上）。

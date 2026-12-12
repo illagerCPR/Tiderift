@@ -373,3 +373,25 @@
   - `index.html` 两条 `<link rel="icon">`（SVG 优先、32px PNG 兜底）。
 - **改图注意**：SVG 与 PNG 必须来自同一份点阵，否则不同浏览器/书签栏观感会不一致；
   重新生成时优先改点阵脚本再同时导出两种格式。
+
+### 四、书写方向：阿拉伯语 RTL（B63）
+
+- **唯一收口点 `src/ui/direction.js`**：`RTL_LOCALES`（当前只有 `ar`）→ `applyLocaleDirection(locale)` 写
+  `<html dir/lang>`；`i18n/index.js` 的 `initLocale` 与 `setLocale` 各调一次，且**先换方向再通知重绘**
+  （`onLocaleChange` 的监听器重渲染时读到的已是新 dir）。界面代码不要自己判 `getLocale() === 'ar'`。
+- **`dir` 能镜像什么**：flex 行主轴线、文本对齐、grid 自动排布、逻辑属性（`margin-inline-*`、
+  `border-inline-start-width`）——游戏 UI 绝大多数布局是 flex 行 + 居中，所以一键 `dir` 就完成了主体镜像。
+- **`dir` 不能镜像什么**：内联样式里的物理 `left/right`。贴边常驻元素必须用
+  `anchorToSide(el, 'left'|'right', offset)` 登记（内部存「逻辑边 + 偏移」，方向变化时把物理边换成对侧并置对侧为 `auto`，
+  并顺手回收 `isConnected === false` 的元素）。已接线：主菜单版本号与许可入口、HUD 版本号、InfoBar、
+  DebugScreen、ChatBox 与输入框、NoticeBanner（右上 → 左上）。
+- **反向需求**：
+  - 槽位顺序类用 `pinLtr(el)`（`dir="ltr"`）钉死——HUD 快捷栏、背包两条快捷栏行；否则 `dir=rtl` 会把
+    槽位 1 翻到最右边，而数字键 1 仍选第一个槽，玩家会以为选错了。
+  - 用户内容用 `autoDirection(el)` / `dir="auto"`：聊天输入框、昵称/房间名输入框、聊天消息逐条。
+    IP/种子输入框直接 `dir="ltr"`（技术串不该跟着语言翻）。
+  - NoticeBanner 左侧强调边用 `border-inline-start-width`（逻辑属性），跟着方向走。
+- **别做的事**：不要给 canvas 里的文字（物品图标、`RemoteHotbarSprite`）做镜像——canvas 2D 的
+  `ctx.direction` 与字形排布是另一套，强行镜像会把图标弄反；README 的已知限制里如实写了这一点。
+- **测试口径**：`tests/build63-rtl.mjs` 用最小 `document` 桩驱动 `applyLocaleDirection`，
+  断言锚点在 ltr/rtl 之间换边、监听器只在变化时触发、以及源码绊线（贴边元素不得再写死 `left:10px`）。

@@ -176,3 +176,15 @@
   `NetworkManager.bindWorld` 把它和流体模拟一起路由进既有的 `BLOCK_SET_BATCH`（250ms 合批）。
 - **伤害分工**：玩家伤害各端本地结算（各自算自己的玩家）；怪物伤害各端本地结算（与既有苦力怕爆炸同口径，
   不新增 mob 伤害广播）。
+
+## B63 表情动作同步（`emote`）
+
+- **纯新增消息**：`MSG.EMOTE`（C2S `{id}`）→ 服务器 `Room.onEmote` 用 `isEmoteId`（与客户端同一份
+  `src/entity/anim/Emotes.js` 白名单）校验后 `broadcastDim(MSG.EMOTE, { id: player.id, emote: id }, player.dim, player.id)`
+  ——**同维度转发且不含发起者本人**（本端已经在播了，再回放一次会从头重播）。
+- **不升 `PROTOCOL_VERSION`**：旧服务器 `default: break` 静默丢弃、旧客户端收到未知消息也忽略，两侧都不会崩；
+  表情是瞬时表现层事件，丢了不影响任何状态。
+- **不进账本也不落盘**：没有 `roomSnapshot` 字段、没有回放任务；新加入者/重连者不会看到别人"上一次的表情"。
+- **限速**：`tierOf(MSG.EMOTE)` 归 `chat` 档（30/min），与聊天共用令牌桶——连点表情最多被丢几条，不会刷屏。
+- **客户端路径**：`Game.playEmote` → `net.sendEmote(id)`；收到后 `RemotePlayer.playEmote` → `HumanoidAnimator.startEmote`
+  → 姿态本端解算（服务器不知道也不关心关节角度）。

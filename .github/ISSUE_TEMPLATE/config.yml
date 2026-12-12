@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 玩法与开服文档
+    url: https://github.com/illagerCPR/Tiderift/blob/master/README.md
+    about: 操作说明、联机开房、Docker 部署与已知限制
+  - name: 贡献指南
+    url: https://github.com/illagerCPR/Tiderift/blob/master/CONTRIBUTING.md
+    about: 提交规范、测试要求与发布流程

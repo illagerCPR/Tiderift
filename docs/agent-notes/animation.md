@@ -231,3 +231,25 @@ Chrome 后台会节流 rAF，截图可能拿到旧帧——用 `renderer.render(
   `RemotePlayer.applyState` 存进样本缓冲、插值段取 `b.sneak`。**不升 `PROTOCOL_VERSION`**，
   旧客户端/旧服务器缺字段按 false 处理（与 B44 的 `sprint` 同款）。
 - 回归 `tests/build62-sneak.mjs` ①②：权重收敛/姿态符号/站起回落/三种不蹲语境。
+
+### 12.5 表情动作（B63）
+
+- **定义与解算在 `src/entity/anim/Emotes.js`**（纯数学，`tests/build63-emote.mjs` 直测）：`EMOTES` 六种预置
+  （`wave` 挥手 / `bow` 鞠躬 / `cheer` 欢呼 / `dance` 舞动 / `point` 指向 / `laugh` 大笑），
+  `id` 同时是联机消息载荷——**只能追加，不能改名或删除**（旧客户端收到未知 id 会静默忽略，但改名等于把旧端甩掉）。
+- **权重包络 `emoteWeight(t,dur)`**：前 0.24s 淡入、末 0.32s 淡出（`EMOTE_FADE_IN/OUT`）。任何新表情的
+  `dur` 必须大于两者之和，否则权重永远到不了 1（表现为动作"没做完"）。
+- **动作器只在最上层混合**：`HumanoidAnimator.startEmote(id)` / `stopEmote()` / `emoteId` / `emoteTime`；
+  `update()` 末尾（在挖掘挥臂之后）按权重 `mix` 接管 `armL/armR/legL/legR/headExtra/bodyPitch/bodyRoll/bodyY`，
+  单臂外展走**增量通道** `armSpreadL/armSpreadR`（`applyHumanoidPose` 把它加到对称 `armSpread` 上，
+  所以左臂仍是 `-(spread+spreadL)`、右臂 `+(spread+spreadR)`）。**不要**把表情写进基础层——会把步态正弦带上手臂。
+- **三个易错点**：
+  1) 鞠躬用 `bodyPitch` + 双腿反向抵消（`legL/legR = pitch`）+ `bodyY = 0.75*(1-cos(pitch))`——
+     髋部在 `bodyRoot` 旋转中会下沉 0.75(1−cosθ)，不补偿就会把脚埋进地面；
+  2) 表情结束时 `_emote = null` 是**硬切**，但权重在下滑段已把姿态带回基础层，所以下一帧不会跳；
+     起手/收势的平滑全靠包络，别在结束瞬间再补一个"复位"赋值；
+  3) `reset()` 必须清 `_emote`（换存档/重生/远端重生都走它），否则残动作会带进下一个世界。
+- **联机**：`MSG.EMOTE`（C2S `{id}` → 服务器白名单 + 同维度转发不含本人 → `RemotePlayer.playEmote` → 动作器）。
+  纯新增消息、**不升 `PROTOCOL_VERSION`**、不进账本也不落盘；限速走 `chat` 档。
+- **第一人称没有第三人称模型**：本地触发时靠 `hud.showToast(t(label))` + `audio.emote()` 给反馈，
+  想看本体就 F5 切第三人称。

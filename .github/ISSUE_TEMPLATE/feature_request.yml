@@ -1,0 +1,29 @@
+name: 功能建议
+description: 新玩法、新界面、体验改进
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决的问题
+      description: 先说现状哪里不舒服，再说想改成什么样
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 具体方案
+      description: 规则、数值、交互流程；如果能对上现有子系统（工业 / 魔法 / 联机 / 光照…）请指出
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 考虑过的替代方案
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: 影响面
+      options:
+        - label: 会新增方块或物品（涉及数字 ID 追加与存档兼容）
+        - label: 会改动联机协议
+        - label: 会改动存档格式
+        - label: 需要新增界面文案（要补 10 个语言包）
