@@ -1,26 +1,75 @@
-# GitLab CI —— 构建客户端静态站并发布到 GitLab Pages
+# GitLab CI —— 只由发布 tag 触发的镜像流水线
 #
-# 作用：在 GitLab 侧把 Vite 产物发布成可访问的网页版游戏；
-# GitHub 侧仍由 .github/workflows/ 负责 CI 与 GitHub Pages，两份流水线互不影响。
+# 本仓库是主仓库在 GitLab 侧的镜像，流水线只做两件事，且都只在推发布 tag（beta-build-<X>）时执行：
+#   1. release：按 Conventional Commits 生成 Release note，创建/更新 GitLab Release（不附加构建产物）；
+#   2. pages：构建客户端静态站并发布到 GitLab Pages。
+# 分支提交不触发任何作业：日常 CI 与产物打包在主仓库侧完成，也让线上站点不会被无关提交覆盖
+#（主仓库的 release.yml / deploy-pages.yml 同样以 tag 为触发点，两边口径一致）。
 #
 # 要点：
 #   1. 作业名必须是 pages，并声明 pages:（产物最终在 public/ 下）。
 #   2. vite.config.js 的 base 已是 './'，站点挂在子路径下也能正确加载脚本与资源。
-#   3. 只在默认分支部署，避免每个分支的构建覆盖线上站点。
-#   4. 依赖安装走公共 npm 镜像，提高依赖安装的稳定性。
-#   5. npm ci 使用仓库内的 package-lock.json（锁版本、可复现）。
-#
-# 镜像标签、构建命令、产物目录可随项目需要调整。
+#   3. 依赖安装走公共镜像，npm ci 使用仓库内的 package-lock.json（锁版本、可复现）。
+#   4. release 需要提交历史（生成说明要读区间）→ GIT_DEPTH 0；node:22-alpine 没有 git，按镜像源安装。
+#   5. release 在前、pages 在后：版本常量与 tag 不一致时整条流水线失败，站点不会被发出去。
+#   6. Release 走 REST API（scripts/gitlab-release.mjs）而不是 release: 关键字 —— 后者的 release-cli/glab
+#      要从外网取二进制，且只用 CI_SERVER_URL 访问 API；作业容器里那个地址未必可达。脚本用 CI_JOB_TOKEN，
+#      API 根地址优先从作业里真实的 git remote 推导。
+
+stages: [release, deploy]
+
+variables:
+  NPM_CONFIG_REGISTRY: https://registry.npmmirror.com
+  NPM_CONFIG_FUND: 'false'
+  NPM_CONFIG_AUDIT: 'false'
+
+default:
+  timeout: 15 minutes
+
+workflow:
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^beta-build-\d+$/
+    - when: never
+
+release:
+  stage: release
+  image: node:22-alpine
+  timeout: 10 minutes
+  interruptible: false
+  variables:
+    GIT_DEPTH: 0
+    ALPINE_MIRROR: mirrors.aliyun.com
+  script:
+    - sed -i "s|dl-cdn.alpinelinux.org|$ALPINE_MIRROR|g" /etc/apk/repositories
+    - apk add --no-cache git
+    - git --version
+    - git fetch --tags --force --quiet
+    - git tag -l 'beta-build-*' | sort -V | tail -3
+    - |
+      tag="$CI_COMMIT_TAG"
+      build="${tag#beta-build-}"
+      actual=$(node -e "import('./src/version.js').then((m) => console.log(m.BUILD))")
+      if [ "$actual" != "$build" ]; then
+        echo "src/version.js 的 BUILD=$actual 与 tag 的 Build $build 不一致" >&2
+        exit 1
+      fi
+      echo "版本常量核对通过：BUILD=$actual"
+    - node scripts/release-notes.mjs --tag "$CI_COMMIT_TAG" --platform gitlab --repo-url "$CI_PROJECT_URL" --url "$CI_PAGES_URL" --out RELEASE_NOTES.md
+    - test -s RELEASE_NOTES.md
+    - head -30 RELEASE_NOTES.md
+    - node scripts/gitlab-release.mjs --tag "$CI_COMMIT_TAG" --project-id "$CI_PROJECT_ID" --remote "$(git remote get-url origin)" --api "$CI_API_V4_URL" --notes-file RELEASE_NOTES.md
+  artifacts:
+    paths:
+      - RELEASE_NOTES.md
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^beta-build-\d+$/
 
 pages:
   stage: deploy
   image: node:22-alpine
   timeout: 20 minutes
   interruptible: true
-  variables:
-    NPM_CONFIG_REGISTRY: https://registry.npmmirror.com
-    NPM_CONFIG_FUND: 'false'
-    NPM_CONFIG_AUDIT: 'false'
   script:
     - npm ci
     - npm run build
@@ -33,4 +82,4 @@ pages:
       - public
     expire_in: 1 week
   rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG =~ /^beta-build-\d+$/

@@ -231,10 +231,12 @@ function runChase(extra, start, target, seconds, type = 'zombie') {
     ['npm run build 构建', /^\s+- npm run build\s*$/m],
     ['产物改名到 public/', /^\s+- mv dist public\s*$/m],
     ['artifacts 收集 public', /artifacts:[\s\S]*paths:\s*\n\s+- public/],
-    ['只在默认分支部署', /CI_COMMIT_BRANCH == \$CI_DEFAULT_BRANCH/],
+    ['只在发布 tag 部署（tag 门控）', /\$CI_COMMIT_TAG =~ \/\^beta-build-/],
     ['设置作业超时', /timeout:\s*\d+\s*minutes/],
   ];
   for (const [label, re] of required) assert(`⑥ ${label}`, re.test(ci));
+  assert('⑥ pages 不再按默认分支部署', !/CI_COMMIT_BRANCH == \$CI_DEFAULT_BRANCH/.test(ci));
+  assert('⑥ workflow 只放行发布 tag', /workflow:[\s\S]*\$CI_COMMIT_TAG =~ \/\^beta-build-\\d\+\$\//.test(ci));
   const forbidden = ['localhost', '127.0.0.1', 'rhel', 'wsl', 'pages.localhost', '3022', '4022', 'gitlab_default', '/srv/compose', 'docker'];
   const leaked = forbidden.filter((w) => ci.toLowerCase().includes(w.toLowerCase()));
   assert('⑥ 流水线不含任何本地环境标记', leaked.length === 0, leaked.join(','));

@@ -77,6 +77,8 @@ PURE_NODE_SUITES=(
     build63-emote               # B63 ① 表情动作（纯 node：六种预置姿态特征/权重包络/叠加层接管/单臂外展落点/联机白名单与接线）
     build63-rtl                 # B63 ② 阿拉伯语 RTL（纯 node：语言→方向映射/贴边锚点镜像/钉 LTR 与 bidi/接线与源码绊线）
     build63-release-notes       # B63 ③ Release 自动化（纯 node：提交标题解析/分组/渲染/CLI/三条工作流接线与触发口径）
+    build64-cross-double-sided  # B64 ① 交叉面双面绕向（纯 node：全 cross 家族 8 顶点 8 三角形/正反法线相反/8 方位覆盖/材质仍 FrontSide/同族薄片）
+    build64-gitlab-release      # B64 ② GitLab CI 自动 Release（纯 node：tag 门控/说明 GitLab 形态/API 根推导/建与改两条路径/无本地泄漏）
     end-dragon                 # 末影龙 Boss 回归（纯 node：类型注册/柱顶水晶/DragonAI 状态机/击败链路/末地门控）
     end-gateway                # 龙败奖励链回归（纯 node：折跃门注册/选址/建门/角度配对/返程喷泉门/幂等门控）
     end-city                   # 末地城结构回归（纯 node：方块/潜影贝注册/选址漏斗/落地/箱子三向/loot 保底/确定性）

@@ -10,6 +10,8 @@
 //   node scripts/release-notes.mjs --tag beta-build-63 --from beta-build-62 --to HEAD
 //   node scripts/release-notes.mjs --tag beta-build-63 --log commits.txt --out RELEASE_NOTES.md
 //   node scripts/release-notes.mjs --tag beta-build-63 --json     # 机器可读分组（调试用）
+//   node scripts/release-notes.mjs --tag beta-build-63 --platform gitlab --repo-url "$CI_PROJECT_URL" --out RELEASE_NOTES.md
+//                                                                # GitLab 侧：不列产物表、对比链接走 /-/compare/
 //
 // --log 文件格式：每行 `<sha>\x1f<subject>`（与 git --format=%h%x1f%s 一致）；
 // 也接受 `<sha>\t<subject>` 与纯 `<subject>`（后两者为手写/测试友好）。
@@ -112,7 +114,20 @@ function itemLine(e) {
 }
 
 // 渲染：标题 + 分组 + 产物表 + 链接。repo 形如 "owner/name"（缺失时退化为纯文本区间描述）。
-export function renderReleaseNotes({ tag, from, to, entries, repo, url }) {
+// platform='gitlab' 时产物表改成"本仓库不附产物"的说明（GitLab 侧只发布说明），
+// 对比链接也换成 GitLab 的 `/-/compare/` 形式（repoUrl 优先，其次按 repo 拼 gitlab.com）。
+export function compareUrlFor({ platform = 'github', repoUrl = '', repo = '', from, target }) {
+  if (!from || !target) return '';
+  const range = `${encodeURIComponent(from)}...${encodeURIComponent(target)}`;
+  const base = String(repoUrl || '').replace(/\/+$/, '');
+  if (base) return platform === 'gitlab' ? `${base}/-/compare/${range}` : `${base}/compare/${range}`;
+  if (!repo) return '';
+  return platform === 'gitlab'
+    ? `https://gitlab.com/${repo}/-/compare/${range}`
+    : `https://github.com/${repo}/compare/${range}`;
+}
+
+export function renderReleaseNotes({ tag, from, to, entries, repo, url, platform = 'github', repoUrl = '' }) {
   const { sections, breaking } = groupCommits(entries || []);
   const target = to || tag;
   const label = tagLabel(tag);
@@ -140,17 +155,22 @@ export function renderReleaseNotes({ tag, from, to, entries, repo, url }) {
   }
 
   lines.push('## 构建产物 / Artifacts', '');
-  lines.push(`| 文件 | 说明 |`);
-  lines.push(`|---|---|`);
-  if (tag) {
-    lines.push(`| \`tiderift-${tag}-dist.tar.gz\` | 客户端构建产物（解压后交给任意静态服务器托管即可） |`);
-    lines.push(`| \`tiderift-${tag}-dist.zip\` | 同上（Windows 友好） |`);
+  if (platform === 'gitlab') {
+    // GitLab 侧只发布说明（tag 触发的镜像流水线不重复打包），产物仍由主仓库的发布流水线附加
+    lines.push('本仓库（镜像）不构建、不附加构建产物；客户端发布包请到主仓库同一 tag 的 Release 下载。', '');
   } else {
-    lines.push('| `tiderift-<tag>-dist.tar.gz` | 客户端构建产物 |');
-    lines.push('| `tiderift-<tag>-dist.zip` | 同上（Windows 友好） |');
+    lines.push(`| 文件 | 说明 |`);
+    lines.push(`|---|---|`);
+    if (tag) {
+      lines.push(`| \`tiderift-${tag}-dist.tar.gz\` | 客户端构建产物（解压后交给任意静态服务器托管即可） |`);
+      lines.push(`| \`tiderift-${tag}-dist.zip\` | 同上（Windows 友好） |`);
+    } else {
+      lines.push('| `tiderift-<tag>-dist.tar.gz` | 客户端构建产物 |');
+      lines.push('| `tiderift-<tag>-dist.zip` | 同上（Windows 友好） |');
+    }
+    lines.push('| `SHA256SUMS.txt` | 上面两个包的 SHA-256 校验和 |');
+    lines.push('');
   }
-  lines.push('| `SHA256SUMS.txt` | 上面两个包的 SHA-256 校验和 |');
-  lines.push('');
 
   const links = [];
   if (url) links.push(`在线试玩：<${url}>`);
@@ -159,8 +179,9 @@ export function renderReleaseNotes({ tag, from, to, entries, repo, url }) {
     lines.push(links.join('　·　'), '');
   }
 
-  if (repo && from && target) {
-    lines.push(`**完整提交列表**：[\`${from}...${target}\`](https://github.com/${repo}/compare/${encodeURIComponent(from)}...${encodeURIComponent(target)})`, '');
+  const compareUrl = compareUrlFor({ platform, repoUrl, repo, from, target });
+  if (compareUrl) {
+    lines.push(`**完整提交列表**：[\`${from}...${target}\`](${compareUrl})`, '');
   } else if (from && tag) {
     lines.push(`**完整提交列表**：\`${from}...${tag}\``, '');
   }
@@ -205,7 +226,7 @@ export function readGitLog(from, to, cwd = process.cwd()) {
 }
 
 function parseArgs(argv) {
-  const args = { tag: '', from: '', to: '', log: '', out: '', json: false, repo: '', url: '' };
+  const args = { tag: '', from: '', to: '', log: '', out: '', json: false, repo: '', url: '', platform: 'github', repoUrl: '' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => {
@@ -221,6 +242,8 @@ function parseArgs(argv) {
       case '--out': args.out = next(); break;
       case '--repo': args.repo = next(); break;
       case '--url': args.url = next(); break;
+      case '--platform': args.platform = next(); break;
+      case '--repo-url': args.repoUrl = next(); break;
       case '--json': args.json = true; break;
       case '-h':
       case '--help':
@@ -234,7 +257,8 @@ function parseArgs(argv) {
 }
 
 const USAGE = `用法：node scripts/release-notes.mjs [--tag beta-build-N] [--from TAG] [--to REF]
-                                [--log 文件] [--out 文件] [--repo owner/name] [--url 在线地址] [--json]`;
+                                [--log 文件] [--out 文件] [--repo owner/name] [--url 在线地址]
+                                [--platform github|gitlab] [--repo-url 仓库首页] [--json]`;
 
 async function main(argv) {
   let args;
@@ -280,6 +304,8 @@ async function main(argv) {
     entries,
     repo: args.repo || process.env.GITHUB_REPOSITORY || '',
     url: args.url,
+    platform: args.platform === 'gitlab' ? 'gitlab' : 'github',
+    repoUrl: args.repoUrl,
   });
   if (args.out) {
     writeFileSync(args.out, notes, 'utf8');
