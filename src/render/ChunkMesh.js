@@ -1006,8 +1006,9 @@ export class ChunkMeshBuilder {
     return idx;
   }
 
-  // 十字形渲染（火把/花）；voxLight 非空时写入自身格光照（发光体 light mesh 传 null 跳过）。
-  // 返回推进后的顶点索引（2 交叉面共 8 顶点）。
+  // 十字形渲染（火把/花/作物）；voxLight 非空时写入自身格光照（发光体 light mesh 传 null 跳过）。
+  // 返回推进后的顶点索引（2 交叉面共 8 顶点，每面正反两组三角形）。
+  // 交叉面是「单层薄片」，必须自己写两套绕向：材质 side=FrontSide，单套绕向会让背面整片被剔除。
   addCross(positions, normals, uvs, colors, indices, x, y, z, def, idx, voxLight, tiles = null, blockColors = null) {
     const texName = def.side;
     const uv = this.atlasUV.get(texName) || { u0: 0, v0: 0, u1: 1, v1: 1 };
@@ -1029,7 +1030,11 @@ export class ChunkMeshBuilder {
       }
       uvs.push(uv.u0, uv.v0, uv.u0, uv.v1, uv.u1, uv.v0, uv.u1, uv.v1);
       if (tiles) for (let t = 0; t < 4; t++) tiles.push(uv.u0, uv.v0, 1, 1);
-      indices.push(idx, idx + 1, idx + 2, idx + 2, idx + 1, idx + 3);
+      // 正反两组索引（原版 cross 双面可见）：solid 与 light 材质都是 FrontSide，单片只有一面。
+      // 只写正面时，两个交叉面分别朝 +x-z / +x+z，于是 x 为负的那一象限两片全是背面 →
+      // 整片作物/火把凭空消失；掠射角上只剩另一片的薄边，看起来就是"细线"视觉错误（B64 修）。
+      indices.push(idx, idx + 1, idx + 2, idx + 2, idx + 1, idx + 3); // 正面
+      indices.push(idx, idx + 2, idx + 1, idx + 2, idx + 3, idx + 1); // 反面（绕向相反）
       idx += 4;
     }
     return idx;
