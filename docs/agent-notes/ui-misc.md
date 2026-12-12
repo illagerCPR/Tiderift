@@ -89,7 +89,7 @@
 ### Build 7 批次备忘（防回退）—— 语言界面独立 + 阿语 + 手持物像素挤出
 
 - **LanguageScreen.js（语言切换独立界面）**：主界面与暂停菜单的地球小按钮（`globeIconDataUri()` 像素风 SVG data-URI，无文本）进入；单例挂 `game.languageScreen`（main.js 创建），列出 `LOCALES` 全部语言（各语言自称，label 不走 t()），当前语言 `.selected`；点击 = settings.language + saveSettings + setLocale（onLocaleChange 通知各常驻 UI）；ESC/遮罩/返回键关闭；onHide 机制与 VideoSettings 同款（暂停菜单保持暂停态交还）。**主界面按钮挂 MenuScreen 主页 row（`language-btn`，事件委托构造期分支）；暂停菜单按钮 `pauseMenu.langBtn`（videoBtn 同模式：mainView 隐藏 + title 改 + onHide 恢复）**。
-- **八语言**：+ar（العربية）——LOCALES/PACKS/LANG_IDX（'ar': 7）/names.js 第八列四处同步。**阿语仅翻译不做 RTL 布局镜像**（ar.js 头注释已声明，MC ar_sa 官方是镜像的，属已知限制）；术语全书统一（النيثر/النهاية/الأثير/المنارة/بوابة العبور 与 بوابة النهاية 有意区分）。
+- **八语言**：+ar（العربية）——LOCALES/PACKS/LANG_IDX（'ar': 7）/names.js 第八列四处同步。**阿语仅翻译不做 RTL 布局镜像**（B7 当时的限制；**B63 起已改为 RTL 布局**，见本文件「四、书写方向」节）；术语全书统一（النيثر/النهاية/الأثير/المنارة/بوابة العبور 与 بوابة النهاية 有意区分）。
 - **手持物像素挤出（Build 7，HeldItemMesh.js）**：物品与 cross 方块从双面薄片改为 **MC 风格像素挤出**——`extrudeSpriteGeometry(data, w, h, depth=0.125)`：32×32 贴图 alpha≥128 的像素各生成一个带厚度小立方，**只输出暴露面**（前后总暴露，±x/±y 相邻透明才生成），front/back 用像素 UV、侧面窄条 UV；尺寸归一 [-0.5,0.5]²、Y 轴翻转（canvas 行号→世界坐标 `Y=(y)=>0.5-y/h`）。普通方块仍是 BoxGeometry 六面、portal 保持薄片。材质沿用 heldMaterial（Lambert+DoubleSide 兜底绕向+alphaTest+低强度自发光）。构建一次进进程缓存（cache Map），clone 零拷贝。**勿改回 PlaneGeometry 薄片**。
 
 ### Build 9 批次备忘（防回退）—— 俄/西/葡三语（11 语言）
@@ -117,7 +117,7 @@
 
 ### Build 12 批次备忘（防回退）—— 文本输入焦点与游戏快捷键隔离
 
-- **全局 keydown 三层守卫（输入法安全）**：① Game.setupKeyBindings 顶部——`editable`(INPUT/TEXTAREA/isContentEditable) 或 `e.isComposing || e.keyCode === 229` 直接 return（不触发快捷键、不 preventDefault 防打断合成）；放行集 = 非聊天态 ESC（关界面）+ F5（走手动保存防浏览器刷新），聊天输入的 ESC/Enter 由 ChatBox 自理不放行；② Controls.onKeyDown——editable/composing **不记录 keys[]**（输入法打断会吞 keyup → 按键卡死"按键失灵"），onKeyUp 永远清位**不得加对称守卫**（否则另一方向卡死）；③ ChatBox._onKey——editable/composing 中 T 不抢开聊天。
+- **全局 keydown 三层守卫（输入法安全）**：① Game.setupKeyBindings 顶部——`editable`(INPUT/TEXTAREA/isContentEditable) 或 `e.isComposing || e.keyCode === 229` 直接 return（不触发快捷键、不 preventDefault 防打断合成）；放行集 = 非聊天态 ESC（关界面）+ F6（手动保存，防浏览器刷新；B20 起保存键由 F5 移到 F6），聊天输入的 ESC/Enter 由 ChatBox 自理不放行；② Controls.onKeyDown——editable/composing **不记录 keys[]**（输入法打断会吞 keyup → 按键卡死"按键失灵"），onKeyUp 永远清位**不得加对称守卫**（否则另一方向卡死）；③ ChatBox._onKey——editable/composing 中 T 不抢开聊天。
 - **keyCode 229 = IME 合成 keydown 的特征值**（isComposing 不可靠跨浏览器）；KeyboardEvent 构造器可派发 `{keyCode: 229}` 模拟合成态测试。测试脚本注意：改 settings.language 后裸 import setLocale 不重绘菜单（实例分裂），必须 reload 页面。
 
 ### i18n 补漏批次备忘（Build 12 后，未发布）—— JEI 提示 + 维度群系名翻译

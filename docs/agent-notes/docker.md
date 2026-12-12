@@ -158,10 +158,15 @@ Node 26 带完整调试符号）。应用层仅约 6 MB（dist 2.7 MB + src 2.9 
 | 触发 | 推送 tag |
 |---|---|
 | push `master` | `:master`、`:sha-<短哈希>` |
-| push `beta-build-*` | `:beta-build-<X>`、`:latest` |
-| Release published | `:beta-build-<X>`、`:latest` |
+| push `beta-build-*`（**正式版唯一出口**） | `:beta-build-<X>`、`:latest` |
 | pull_request | **只构建不推送**（验证 Dockerfile 可构建） |
-| workflow_dispatch | 手动补发 |
+| workflow_dispatch | 手动补发（dispatch 时选 tag 即出正式版镜像） |
+
+> B63 起**不再挂 `release: published`**：Release 由 `release.yml` 用仓库 `GITHUB_TOKEN` 创建，
+> 而 GITHUB_TOKEN 触发的事件不会再生 workflow run（GitHub 防递归），release 事件根本收不到。
+> 也别把 `push: tags` 与 `release: published` 同时挂上——同 `github.ref` 撞进同一 concurrency group
+> 会互相取消（B60 的红叉根因）。镜像 tag 用 `type=raw,value=${{ github.ref_name }}`，
+> `github.event.release.*` 已不存在。
 
 - 平台：`linux/amd64,linux/arm64`（`ws` 纯 JS 无原生编译，QEMU 下也快）
 - 缓存：`type=gha,mode=max`

@@ -357,7 +357,7 @@ TNT/爆炸：`MobManager.processExplosions` → `world.setBlock(..., 0)` → 上
 - **实现**：
   - 服务器保留 `modifiedBlocks` 主副本于内存；可选落盘 `server/world/<room>.json`（阶段 3）。
   - 开房者客户端仍可用现有 `SaveSystem` 保存（其本地 `modifiedBlocks` 即自己+远端增量，见 6.2 处理），**不建议**其他客户端自动保存。
-  - `Game.update` 中 `autoSave` 在联机模式关闭；F5 手动保存仅开房者有效（或全部禁用，避免互相覆盖槽位）。
+  - `Game.update` 中 `autoSave` 在联机模式关闭；手动保存键（B20 起为 F6）在联机模式**整个禁用**——世界由服务器落盘，本地槽位不该被联机覆盖。
 - 进入房间时客户端**不回读**本地存档的地形增量——以服务器 `block_change` 历史为准：服务器在 `join_room` 时把主副本全部 `block_change` 回放给新玩家（**加入世界即见现状**）。
 
 ---
