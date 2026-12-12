@@ -158,6 +158,10 @@ fix(render): B61 阴影只作用于受光面（修背光面横条纹 / 升 Build
   本地想先看生成结果：`node scripts/release-notes.mjs --tag beta-build-<X>`。
 - **不要**手工在 GitHub 网页上创建 Release——那样不会附带构建产物，也不会重新生成 note；
   需要补发/重跑时直接重跑 `Release` 工作流，或在本地用 `gh release upload --clobber` 补传。
+- **GitLab 镜像仓库**（`.gitlab-ci.yml`）也在同一个 tag 上跑：版本核对 → 生成 GitLab 形态的说明
+  （`node scripts/release-notes.mjs --tag beta-build-<X> --platform gitlab`）→ 创建/更新 GitLab Release，
+  并把客户端发布到 GitLab Pages。**镜像侧不打包产物**（产物只在主仓库的 Release 上），也不需要额外配置 token。
+  分支提交不会触发任何作业。
 
 ---
 

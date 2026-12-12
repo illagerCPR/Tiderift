@@ -222,4 +222,9 @@ git push origin master beta-build-<X>
   不会再生 workflow run（GitHub 防递归规则），联动会静默失效——这正是三条流水线都以 tag push 为触发点的原因。
 - 版本常量 `src/version.js` 的 `BUILD` 必须与 tag 号一致（`release.yml` 会硬校验并在不一致时让发布失败）。
 
+GitLab 侧的镜像仓库有一份对应流水线（`.gitlab-ci.yml`），触发点同样是这个 tag：
+`release` 作业做版本核对 → `scripts/release-notes.mjs --platform gitlab` 生成说明 → `scripts/gitlab-release.mjs`
+用 `CI_JOB_TOKEN` 调 REST API 创建/更新 GitLab Release（**不附构建产物**）；`pages` 作业构建并发布站点。
+分支提交不触发作业。改动这份文件前先读 [`agent-notes/gitlab-pages.md`](agent-notes/gitlab-pages.md)。
+
 批次踩坑备忘见 `docs/agent-notes/`（按主题分文件，改动对应子系统前先读）；局域网联机设计见 `docs/lan-multiplayer-design.md`。
