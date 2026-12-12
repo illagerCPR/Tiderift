@@ -1,10 +1,15 @@
 name: Deploy Pages
 
-# 仅当发布 Release 时部署客户端到 GitHub Pages；
-# workflow_dispatch 用于手动补发 / 回滚到历史 tag。
+# 推送发布 tag（beta-build-*）即部署客户端到 GitHub Pages；workflow_dispatch 用于手动补发 / 回滚。
+#
+# 为什么用 tag push 而不是 `release: published`：Release 由 release.yml 用仓库的 GITHUB_TOKEN 创建，
+# 而 GitHub 不会为用户 GITHUB_TOKEN 触发的事件再生 workflow run（防递归），`release: published`
+# 在这里收不到我们自动创建的那条 Release，部署会静默不跑。tag push 与 Release 创建是同一次操作，
+# 两者天然对齐；手动补发就在 Actions 里 dispatch 并选择目标 tag。
 on:
-  release:
-    types: [published]
+  push:
+    tags:
+      - 'beta-build-*'
   workflow_dispatch:
 
 concurrency:

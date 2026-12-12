@@ -1014,4 +1014,13 @@ export const pt = {
   '在回响仪台调谐一次': 'Afine uma mesa de ressonância',
   '风压超载': 'Sobrecarga de vento',
   '对潮工机器施展风压超载': 'Lance sobrecarga de vento em uma máquina de maré',
+  // ── B63 表情动作 ──
+  '表情': 'Emotes',
+  '挥手': 'Acenar',
+  '鞠躬': 'Reverenciar',
+  '欢呼': 'Comemorar',
+  '舞动': 'Dançar',
+  '指向': 'Apontar',
+  '大笑': 'Rir',
+  '点选动作，Esc 或点击空白处关闭': 'Escolha uma emote — Esc ou clique fora para fechar',
 };

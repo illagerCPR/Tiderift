@@ -281,6 +281,7 @@ export class InventoryScreen {
     
     // 快捷栏（索引 0~8）
     const hb = this.makeGrid(9, 1, 'hotbar');
+    hb.setAttribute('dir', 'ltr'); // B63：快捷栏槽位顺序不随 RTL 镜像
     hb.style.marginTop = '8px';
     this.panel.appendChild(hb);
     
@@ -371,6 +372,7 @@ export class InventoryScreen {
 
     // 快捷栏
     const hb = this.makeGrid(9, 1, 'hotbar');
+    hb.setAttribute('dir', 'ltr'); // B63：快捷栏槽位顺序不随 RTL 镜像
     hb.style.marginTop = '8px';
     this.panel.appendChild(hb);
     this.bindSlots();

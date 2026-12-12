@@ -1,6 +1,7 @@
 // InfoBar.js -- 游戏内左上角信息栏：坐标 / 生物群系 / 时间 / 准星目标 / 所处建筑 /（联机）网络 RTT
 import { t } from '../i18n/index.js';
 import { BiomeNames } from '../world/biomes.js';
+import { anchorToSide } from './direction.js'; // B63：LTR/RTL 贴边镜像
 
 const BUILDING_CHECK_INTERVAL = 500; // 建筑归属查询节流（毫秒）——recordsAround 按需求解不宜每帧
 
@@ -8,7 +9,7 @@ export class InfoBar {
   constructor() {
     this.el = document.createElement('div');
     this.el.style.cssText = `
-      position: absolute; top: 8px; left: 8px; z-index: 10;
+      position: absolute; top: 8px; z-index: 10;
       padding: 6px 10px; background: rgba(0,0,0,0.45);
       border: 1px solid rgba(255,255,255,0.2); border-radius: 2px;
       color: #fff; font-family: monospace; font-size: 13px;
@@ -32,6 +33,7 @@ export class InfoBar {
     this.el.appendChild(this.targetLine);
     this.el.appendChild(this.buildingLine);
     this.el.appendChild(this.rttLine);
+    anchorToSide(this.el, 'left', '8px'); // B63：RTL 时信息栏换到右上角
     document.body.appendChild(this.el);
     this._biomeCache = new Map();
     this._buildingCheckAt = 0;

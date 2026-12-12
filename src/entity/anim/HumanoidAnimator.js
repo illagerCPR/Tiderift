@@ -10,6 +10,8 @@
 //   4) 模块只输出角度/位移，落地到 three 的 pivot/bodyRoot 由 applyHumanoidPose / applyBodyOffset 完成。
 //   5) B47：飞行前倾强度（_flyLean）也必须走 damp——创造飞行的速度是输入直给的（瞬间 0↔12m/s），
 //      直接把速度映射成角度会让身体"秒趴/秒起"；不要再写回 clamp(speed * 0.03)。
+//   6) B63：表情动作是**最上层**的接管层（Emotes.js 定义姿态，本文件只按包络权重混合），
+//      放在所有基础层之后，且不写世界位姿——联机只广播表情 id。
 //
 // 符号约定（模型朝 -Z，与相机 forward 一致）：
 //   armL/armR/legL/legR 是 rotation.x，**正 = 向前摆**；
@@ -17,6 +19,8 @@
 //   headExtra 是附加在视角 pitch 上的偏移（正 = 抬头）；
 //   bodyPitch 是前倾角（正 = 前倾，调用方 rotation.x = -bodyPitch）；
 //   bodyRoll 是右倾角（正 = 向 +X 倾斜，调用方 rotation.z = -bodyRoll）。
+
+import { emotePose, emoteWeight, getEmote } from './Emotes.js';
 
 export const STRIDE_RATE = 2.6;      // 弧度/米（约每 1.2m 一个完整步态周期的一半）
 export const WALK_SPEED_REF = 4.3;   // 步行参考速度（m/s）
@@ -38,6 +42,7 @@ export function damp(current, target, rate, dt) {
 export function makePose() {
   return {
     armL: 0, armR: 0, armSpread: 0,
+    armSpreadL: 0, armSpreadR: 0, // B63：单臂外展增量（表情用；基础动作仍走对称的 armSpread）
     legL: 0, legR: 0,
     headExtra: 0,
     bodyPitch: 0, bodyRoll: 0, bodyY: 0,
@@ -64,6 +69,7 @@ export class HumanoidAnimator {
     this._landImpact = 0; // 落地冲击 0.25..1（由落地前的竖直速度决定）
     this._mineAmp = 0;
     this._minePhase = 0;
+    this._emote = null;   // B63：当前表情 {id,t,dur}（null = 没有在播放）
     this._prevOnGround = true;
     this._lastVy = 0;
     this._speed = 0;
@@ -83,6 +89,21 @@ export class HumanoidAnimator {
   get crouchWeight() { return this._crouch; }
   get mineAmp() { return this._mineAmp; }
   get landing() { return this._landT > 0 ? Math.sin(Math.PI * (1 - this._landT / LAND_DURATION)) * this._landImpact : 0; }
+  get emoteId() { return this._emote ? this._emote.id : null; }
+  get emoteTime() { return this._emote ? this._emote.t : 0; }
+
+  // B63：播放一个表情（非法 id 返回 false）。新表情直接顶替旧表情——不做排队，
+  // 玩家连点不同表情时看到的应该是最后一次选择。
+  startEmote(id) {
+    const def = getEmote(id);
+    if (!def) return false;
+    this._emote = { id: def.id, t: 0, dur: def.dur };
+    return true;
+  }
+
+  stopEmote() {
+    this._emote = null;
+  }
 
   // ctx: { speed, vy, sprinting, onGround, inWater, flying, mine }
   // 返回本帧姿态（复用同一个 pose 对象，调用方不要保存引用）。
@@ -140,6 +161,7 @@ export class HumanoidAnimator {
 
     const p = this.pose;
     p.armL = 0; p.armR = 0; p.armSpread = 0;
+    p.armSpreadL = 0; p.armSpreadR = 0;
     p.legL = 0; p.legR = 0;
     p.headExtra = 0; p.bodyPitch = 0; p.bodyRoll = 0; p.bodyY = 0;
 
@@ -231,6 +253,33 @@ export class HumanoidAnimator {
       p.bodyPitch += 0.05 * this._mineAmp;
     }
 
+    // ── 表情动作（B63，最后一层：按包络权重接管姿态） ──────────────────────
+    // 放在所有基础层之后：挥手/跳舞时手臂不该被行走正弦与挖掘摆动带偏；
+    // 权重走 Emotes.emoteWeight 的淡入淡出，首尾帧没有阶跃。
+    if (this._emote) {
+      const e = this._emote;
+      e.t += dt;
+      if (e.t >= e.dur) {
+        this._emote = null; // 演完自动收势（下一帧起回到基础姿态）
+      } else {
+        const w = emoteWeight(e.t, e.dur);
+        if (w > 0.0001) {
+          const ep = emotePose(e.id, e.t, e.dur);
+          const mix = (base, target) => base + (target - base) * w;
+          p.armL = mix(p.armL, ep.armL);
+          p.armR = mix(p.armR, ep.armR);
+          p.armSpreadL += ep.armSpreadL * w; // 单臂外展是增量通道，与对称 armSpread 相加
+          p.armSpreadR += ep.armSpreadR * w;
+          p.legL = mix(p.legL, ep.legL);
+          p.legR = mix(p.legR, ep.legR);
+          p.headExtra = mix(p.headExtra, ep.headExtra);
+          p.bodyPitch = mix(p.bodyPitch, ep.bodyPitch);
+          p.bodyRoll = mix(p.bodyRoll, ep.bodyRoll);
+          p.bodyY = mix(p.bodyY, ep.bodyY);
+        }
+      }
+    }
+
     return p;
   }
 }
@@ -243,8 +292,8 @@ export function applyHumanoidPose(joints, pose, headPitch = 0) {
     joint.pivot.rotation.x = x;
     joint.pivot.rotation.z = z;
   };
-  limb(joints.armL, pose.armL, -pose.armSpread);
-  limb(joints.armR, pose.armR, pose.armSpread);
+  limb(joints.armL, pose.armL, -(pose.armSpread + (pose.armSpreadL || 0)));
+  limb(joints.armR, pose.armR, pose.armSpread + (pose.armSpreadR || 0));
   limb(joints.legL, pose.legL, 0);
   limb(joints.legR, pose.legR, 0);
   if (joints.head) joints.head.pivot.rotation.set(headPitch + pose.headExtra, 0, 0);

@@ -34,6 +34,7 @@ import { AetherGenerator } from '../src/world/dimensions/aether.js';
 import { SAVE_IMPORT_ERROR_KEYS } from '../src/core/SaveTransfer.js';
 import { TUTORIAL_TEXT_KEYS } from '../src/core/Tutorial.js';
 import { ACHIEVEMENT_TEXT_KEYS } from '../src/core/Achievements.js';
+import { EMOTES } from '../src/entity/anim/Emotes.js';
 import { NetherGenerator } from '../src/world/dimensions/nether.js';
 import { EndGenerator } from '../src/world/dimensions/end.js';
 import { ok, finish } from './harness.mjs';
@@ -84,6 +85,8 @@ addAll(Object.values(SAVE_IMPORT_ERROR_KEYS));
 addAll(TUTORIAL_TEXT_KEYS);
 // B58：成就名称/说明走 t(a.name)/t(a.desc) 动态路径
 addAll(ACHIEVEMENT_TEXT_KEYS);
+// B63：表情动作名称走 t(e.label) 动态路径（EmoteScreen 卡片渲染）
+addAll(EMOTES.map((e) => e.label));
 
 const master = new Set([...staticKeys, ...dynamicKeys]);
 ok(master.size > 100, 'master key count sane (got ' + master.size + ')');

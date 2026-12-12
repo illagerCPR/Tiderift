@@ -8,6 +8,7 @@ import { BiomeNames } from '../world/biomes.js';
 import { BlockRegistry } from '../core/BlockRegistry.js';
 import { getDisplayName } from './itemName.js';
 import { FpsMeter, buildDebugLines, facingLabel } from '../core/DebugInfo.js';
+import { anchorToSide } from './direction.js'; // B63：LTR/RTL 贴边镜像
 
 const REFRESH_MS = 100;          // 文本刷新间隔（毫秒）
 
@@ -16,11 +17,12 @@ export class DebugScreen {
     this.el = document.createElement('div');
     // 无背景框（用户口径）：只有文字 + 描边阴影；position:fixed 左上游离，不吃鼠标事件
     this.el.style.cssText = `
-      position: fixed; top: 8px; left: 8px; z-index: 20;
+      position: fixed; top: 8px; z-index: 20;
       display: none; pointer-events: none; white-space: pre;
       color: #ffffff; font-family: monospace; font-size: 12px; line-height: 1.45;
       text-shadow: 1px 1px 0 rgba(0,0,0,0.95), -1px -1px 0 rgba(0,0,0,0.6), 0 0 4px rgba(0,0,0,0.85);
     `;
+    anchorToSide(this.el, 'left', '8px'); // B63：与 InfoBar 同侧镜像
     document.body.appendChild(this.el);
     this.visible = false;
     this.onToggle = null;        // (visible) => void：Game 用它让常规信息栏让位

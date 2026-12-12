@@ -1,5 +1,6 @@
 // Hud.js -- 生存模式 HUD：血量/饥饿/经验
 import { VERSION_LABEL } from '../version.js';
+import { anchorToSide } from './direction.js'; // B63：LTR/RTL
 import { t } from '../i18n/index.js';
 
 export class Hud {
@@ -10,7 +11,8 @@ export class Hud {
       display: flex; gap: 0; z-index: 10; pointer-events: none;
     `;
     this.hearts = document.createElement('div');
-    this.hearts.style.cssText = 'display: flex; gap: 1px; margin-right: 80px;';
+    // B63：逻辑属性——RTL 下间距自动换到另一侧（心形/饥饿的相对位置不靠物理边硬编码）
+    this.hearts.style.cssText = 'display: flex; gap: 1px; margin-inline-end: 80px;';
     this.foods = document.createElement('div');
     this.foods.style.cssText = 'display: flex; gap: 1px;';
     this.el.appendChild(this.hearts);
@@ -125,9 +127,10 @@ export class Hud {
     this.versionTag = document.createElement('div');
     this.versionTag.textContent = VERSION_LABEL;
     this.versionTag.style.cssText = `
-      position: fixed; left: 10px; bottom: 8px; z-index: 10; pointer-events: none; display: none;
+      position: fixed; bottom: 8px; z-index: 10; pointer-events: none; display: none;
       color: rgba(255,255,255,0.78); font-size: 12px; text-shadow: 1px 1px 0 #000;
     `;
+    anchorToSide(this.versionTag, 'left', '10px'); // B63：RTL 时版本号跟到右下角
     document.body.appendChild(this.versionTag);
 
     document.body.appendChild(this.el);

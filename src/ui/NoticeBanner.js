@@ -3,6 +3,7 @@
 // 新建型 UI：Game.start 创建、_disposeWorld 移除；每帧由 Game.update 调 update(dt)，
 // 暂停时 Game 仍调用（横幅继续播完，不冻结）。
 import { createNoticeQueue, pushNotice, stepNoticeQueue } from '../core/NoticeQueue.js';
+import { anchorToSide } from './direction.js'; // B63：RTL 时横幅换到左上角
 
 const KIND_STYLE = {
   achievement: { accent: '#e2c168', title: '#f0d489', bg: 'rgba(24, 20, 14, 0.92)', border: '#8a7433' },
@@ -16,11 +17,11 @@ export class NoticeBanner {
 
     this.el = document.createElement('div');
     this.el.style.cssText = `
-      position: fixed; top: 14px; right: 14px; width: 300px; z-index: 42;
+      position: fixed; top: 14px; width: 300px; z-index: 42;
       display: none; flex-direction: column; gap: 3px;
       padding: 10px 14px; box-sizing: border-box;
       font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
-      border: 2px solid #8a7433; border-left-width: 6px;
+      border: 2px solid #8a7433; border-inline-start-width: 6px; /* B63：逻辑属性跟随 dir */
       box-shadow: 0 6px 20px rgba(0,0,0,0.55);
       pointer-events: none; opacity: 0;
     `;
@@ -33,6 +34,7 @@ export class NoticeBanner {
     this.el.appendChild(this.kindEl);
     this.el.appendChild(this.titleEl);
     this.el.appendChild(this.textEl);
+    anchorToSide(this.el, 'right', '14px'); // B63：LTR 在右上、RTL 自动换到左上
     document.body.appendChild(this.el);
   }
 

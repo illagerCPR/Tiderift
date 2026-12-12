@@ -11,6 +11,7 @@ import { ar } from './locales/ar.js';
 import { ru } from './locales/ru.js';
 import { es } from './locales/es.js';
 import { pt } from './locales/pt.js';
+import { applyLocaleDirection } from '../ui/direction.js';
 
 // 语言清单（顺序即 VideoSettings 语言行循环顺序；label 各用本语言自称）
 export const LOCALES = [
@@ -32,9 +33,11 @@ const PACKS = { 'zh-TW': zhTW, 'en': en, 'fr': fr, 'de': de, 'ja': ja, 'ko': ko,
 let locale = 'zh-CN';
 const changeListeners = new Set();
 
-// 启动时由 Settings.language 调用；非法值忽略保持 zh-CN（不触发监听器）
+// 启动时由 Settings.language 调用；非法值忽略保持 zh-CN（不触发监听器）。
+// B63：方向（<html dir>）也在这里落地——阿拉伯语走 RTL，其余 LTR。
 export function initLocale(id) {
   if (id === 'zh-CN' || PACKS[id]) locale = id;
+  applyLocaleDirection(locale);
 }
 
 // 用户切换语言（VideoSettings 语言行）：更新并通知各常驻 UI 重绘文本
@@ -42,6 +45,7 @@ export function setLocale(id) {
   if (id !== 'zh-CN' && !PACKS[id]) return;
   if (locale === id) return;
   locale = id;
+  applyLocaleDirection(id); // B63：先换方向再通知重绘，界面重渲染时拿到的就是新 dir
   for (const cb of changeListeners) {
     try { cb(); } catch { /* 单个界面刷新失败不阻断其它界面 */ }
   }

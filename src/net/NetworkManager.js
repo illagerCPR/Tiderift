@@ -1119,6 +1119,11 @@ export class NetworkManager {
         this._noteRoster(msg); // B38 L1：延迟随状态包更新（异维度玩家没有实体，名单照样要新）
         break;
       }
+      case MSG.EMOTE:
+        // B63：远端玩家的表情动作——只驱动该玩家的动作器，视觉层零结算
+        if (msg.id === this.selfId) break;
+        { const rp = this.game.remotePlayers.get(msg.id); if (rp) rp.playEmote(msg.emote); }
+        break;
       case MSG.PLAYER_FULL: {
         if (msg.id === this.selfId) break;
         const rp = this.game.remotePlayers.get(msg.id);
@@ -1473,6 +1478,10 @@ export class NetworkManager {
     if (to) payload.to = to;
     this._send(MSG.CHAT, payload);
   }
+
+  // B63：表情动作（纯表现层事件；服务器校验 id 后同维度转发）。不带时间戳——
+  // 各端收到即从 0 起播，几十毫秒的网络差看不出来，省一层时钟对齐。
+  sendEmote(id) { this._send(MSG.EMOTE, { id: String(id || '') }); }
 
   sendTeamJoin(team) { this._send(MSG.TEAM_JOIN, { team }); }
   sendTeamLeave() { this._send(MSG.TEAM_LEAVE, {}); }

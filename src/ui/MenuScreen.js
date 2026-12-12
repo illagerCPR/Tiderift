@@ -9,6 +9,7 @@ import { ensureStoneStyles } from './StoneStyle.js';
 import { VERSION_LABEL } from '../version.js';
 import { t, getLocale, onLocaleChange } from '../i18n/index.js';
 import { globeIconDataUri } from './LanguageScreen.js';
+import { anchorToSide } from './direction.js'; // B63：LTR/RTL 贴边镜像
 import { shirtIconDataUri } from './SkinScreen.js';
 import { getLanHost, setLanHost, normalizeLanHost, lanWsUrl, probeLanServer } from '../net/lanStatus.js';
 import { normalizeExtraContent, EXTRA_IDS, EXTRA_LABEL_KEYS } from '../content/ExtraContent.js';
@@ -159,11 +160,13 @@ export class MenuScreen {
     // 挂 body 而非 el —— render() 重建 innerHTML 会清除 el 的子元素
     this.versionEl = document.createElement('div');
     this.versionEl.textContent = VERSION_LABEL;
+    // B63：贴边元素走 direction.anchorToSide 登记，RTL 时自动换到右侧
     this.versionEl.style.cssText = `
-      position: fixed; left: 10px; bottom: 8px; z-index: 60; pointer-events: none;
+      position: fixed; bottom: 8px; z-index: 60; pointer-events: none;
       color: rgba(255,255,255,0.78); font-size: 12px; text-shadow: 1px 1px 0 #000;
       font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
     `;
+    anchorToSide(this.versionEl, 'left', '10px'); // 方向切换时自动换到右侧
     document.body.appendChild(this.versionEl);
     // 许可证与源码入口（AGPL-3.0 §13：通过网络与程序交互的用户须能获取对应源码）
     this.legalEl = document.createElement('div');
@@ -174,10 +177,11 @@ export class MenuScreen {
       <a href="https://github.com/illagerCPR/Tiderift" target="_blank" rel="noopener"
          style="color:inherit;text-decoration:none;">Source</a>`;
     this.legalEl.style.cssText = `
-      position: fixed; left: 10px; bottom: 26px; z-index: 60;
+      position: fixed; bottom: 26px; z-index: 60;
       color: rgba(255,255,255,0.66); font-size: 11px; text-shadow: 1px 1px 0 #000;
       font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
     `;
+    anchorToSide(this.legalEl, 'left', '10px');
     document.body.appendChild(this.legalEl);
   }
 
@@ -213,7 +217,7 @@ export class MenuScreen {
         font-size: 12px; color: rgba(255,255,255,0.78);
         font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;">
         <span style="text-shadow: 1px 1px 0 #000;">${t('LAN默认服务器设置')}</span>
-        <input type="text" id="lan-host-input" value="${getLanHost()}" title="${t('LAN 服务器 IP')}"
+        <input type="text" dir="ltr" id="lan-host-input" value="${getLanHost()}" title="${t('LAN 服务器 IP')}"
           style="width: 110px; padding: 3px 6px; font-size: 12px; background: rgba(0,0,0,0.4);
                  border: 1px solid #555; color: #fff;" />
         <span id="lan-status-text" style="text-shadow: 1px 1px 0 #000;">${t('检测中…')}</span>
@@ -337,7 +341,7 @@ export class MenuScreen {
       <div style="font-size:12px; color:#aaa; margin-bottom:6px;">${t('—— 新建游戏设置（点击空槽时使用）——')}</div>
       <div id="mc-seed" style="margin-bottom: 10px;">
         <label style="font-size:13px; margin-right: 8px;">${t('种子(可空):')}</label>
-        <input type="text" id="seed-input" style="padding: 6px 10px; background: rgba(0,0,0,0.4); border: 1px solid #555; color: #fff; width: 180px; font-size: 13px;" placeholder="${t('随机')}" />
+        <input type="text" dir="ltr" id="seed-input" style="padding: 6px 10px; background: rgba(0,0,0,0.4); border: 1px solid #555; color: #fff; width: 180px; font-size: 13px;" placeholder="${t('随机')}" />
       </div>
       <div style="display: flex; gap: 10px; margin-bottom: 14px;">
         <button data-mode="creative" class="cw-stone-btn mode-btn" style="padding:10px 20px; font-size:14px;"><span style="display:inline-block; width:10px; height:10px; background:${MODE_COLOR.creative.bg}; border:1px solid #000; margin-right:6px; vertical-align:middle;"></span>${t('创造模式')}</button>
@@ -537,12 +541,12 @@ export class MenuScreen {
       <div style="width:520px; border:2px solid rgba(0,0,0,0.5); background:rgba(0,0,0,0.3); padding:14px 18px; margin-bottom:12px;">
         <div style="display:flex; gap:8px; margin-bottom:8px; align-items:center; font-size:13px;">
           <label>${t('昵称')}</label>
-          <input type="text" id="mp-name" maxlength="16" style="padding:5px 8px; background:rgba(0,0,0,0.4); border:1px solid #555; color:#fff; width:90px; font-size:13px;" placeholder="${t('玩家')}" />
+          <input type="text" dir="auto" id="mp-name" maxlength="16" style="padding:5px 8px; background:rgba(0,0,0,0.4); border:1px solid #555; color:#fff; width:90px; font-size:13px;" placeholder="${t('玩家')}" />
           <span style="font-size:11px; color:#aaa;">${t('连接地址（主界面右下角可改）：')}${lanWsUrl(getLanHost())}</span>
         </div>
         <div style="display:flex; gap:8px; margin-bottom:8px; align-items:center; font-size:13px;">
           <label>${t('房间名')}</label>
-          <input type="text" id="mp-room" maxlength="24" style="padding:5px 8px; background:rgba(0,0,0,0.4); border:1px solid #555; color:#fff; width:120px; font-size:13px;" value="${t('默认世界')}" />
+          <input type="text" dir="auto" id="mp-room" maxlength="24" style="padding:5px 8px; background:rgba(0,0,0,0.4); border:1px solid #555; color:#fff; width:120px; font-size:13px;" value="${t('默认世界')}" />
           <span style="font-size:11px; color:#aaa;">${t('同名房间共享世界（服务器落盘，重启不丢）；开新世界换个房间名')}</span>
         </div>
         <div style="display:flex; gap:8px; margin-bottom:8px; align-items:center; font-size:13px;">

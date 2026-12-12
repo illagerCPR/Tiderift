@@ -202,6 +202,13 @@ class AudioEngine {
     this._tone({ dur: 0.09, from: 520, to: 880, type: 'sine', gain: 0.22 });
   }
 
+  // 表情动作（B63）：一声轻快的上扬提示，音量刻意压低——社交动作不该盖过方块音
+  emote() {
+    if (!this.ctx) return;
+    this._tone({ dur: 0.12, from: 440, to: 660, type: 'triangle', gain: 0.10 });
+    this._tone({ when: 0.06, dur: 0.14, from: 660, to: 880, type: 'sine', gain: 0.07 });
+  }
+
   // —— B58 教程与成就 ——
 
   // 教程章节解锁：两声克制的小铃（比成就音低半档，不抢戏）

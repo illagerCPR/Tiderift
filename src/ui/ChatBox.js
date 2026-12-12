@@ -1,4 +1,5 @@
 // ChatBox.js -- 联机聊天框：消息滚动显示 + T 键打开输入
+import { anchorToSide, autoDirection } from './direction.js'; // B63：RTL 镜像 + 消息 bidi
 export class ChatBox {
   constructor(game, onSend) {
     this.game = game;
@@ -7,10 +8,11 @@ export class ChatBox {
     this.input = null;
     this.el = document.createElement('div');
     this.el.style.cssText = `
-      position: absolute; left: 16px; bottom: 140px; width: 380px; max-height: 180px;
+      position: absolute; bottom: 140px; width: 380px; max-height: 180px;
       overflow: hidden; display: flex; flex-direction: column; gap: 2px;
       pointer-events: none; z-index: 40; font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
     `;
+    anchorToSide(this.el, 'left', '16px'); // B63：RTL 时聊天框换到右下角
     document.body.appendChild(this.el);
     // T 键打开输入框：保存引用以便 dispose 时移除，防止换房/重建世界反复 start() 堆积监听器
     this._onKey = (e) => {
@@ -47,7 +49,7 @@ export class ChatBox {
       } else {
         inner = `<span style="color:${m.color || '#fff'}">${this._esc(m.text)}</span>`;
       }
-      return `<div style="font-size:13px; text-shadow:1px 1px 0 #000; line-height:1.4; background:rgba(0,0,0,0.35); padding:2px 6px; border-radius:3px;">${inner}</div>`;
+      return `<div dir="auto" style="font-size:13px; text-shadow:1px 1px 0 #000; line-height:1.4; background:rgba(0,0,0,0.35); padding:2px 6px; border-radius:3px; text-align:start;">${inner}</div>`;
     }).join('');
   }
 
@@ -63,10 +65,12 @@ export class ChatBox {
     this.game.paused = true;
     this.input = document.createElement('input');
     this.input.style.cssText = `
-      position: absolute; left: 16px; bottom: 118px; width: 360px; padding: 6px 10px;
+      position: absolute; bottom: 118px; width: 360px; padding: 6px 10px;
       background: rgba(0,0,0,0.7); border: 1px solid #666; color: #fff; font-size: 14px;
       z-index: 45; outline: none;
     `;
+    autoDirection(this.input);               // 阿拉伯文输入自动 RTL，命令/IP 仍是 LTR
+    anchorToSide(this.input, 'left', '16px'); // B63：与聊天框同侧
     document.body.appendChild(this.input);
     this.input.focus();
     this.input.addEventListener('keydown', (e) => {

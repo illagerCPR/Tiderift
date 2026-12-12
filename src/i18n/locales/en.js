@@ -1014,4 +1014,13 @@ export const en = {
   '在回响仪台调谐一次': 'Tune a resonance table once',
   '风压超载': 'Wind Overload',
   '对潮工机器施展风压超载': 'Cast Wind Overload on a tidework machine',
+  // ── B63 表情动作 ──
+  '表情': 'Emote',
+  '挥手': 'Wave',
+  '鞠躬': 'Bow',
+  '欢呼': 'Cheer',
+  '舞动': 'Dance',
+  '指向': 'Point',
+  '大笑': 'Laugh',
+  '点选动作，Esc 或点击空白处关闭': 'Pick an emote — Esc or click outside to close',
 };

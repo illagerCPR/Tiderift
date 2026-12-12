@@ -57,6 +57,8 @@ import { ChatBox } from '../ui/ChatBox.js';
 import { BossBar } from '../ui/BossBar.js';
 import { PortalOverlay } from '../ui/PortalOverlay.js';
 import { SleepOverlay } from '../ui/SleepOverlay.js';
+import { EmoteScreen } from '../ui/EmoteScreen.js';       // B63：表情动作窗口
+import { getEmote } from '../entity/anim/Emotes.js';
 import { CHUNK_SIZE, CHUNK_HEIGHT } from '../core/Chunk.js';
 import { ARRIVAL_PLATFORM, removeConnectedPortals } from '../core/Portals.js';
 import { ringPoints } from '../world/structures/stronghold.js';
@@ -177,6 +179,7 @@ export class Game {
     this.progress = null;         // B58 教程与成就进度（新建型：start 创建 / _disposeWorld 释放）
     this.noticeBanner = null;     // B58 解锁横幅（新建型：挂 body，_disposeWorld 移除）
     this.guideScreen = null;      // B58 手册界面（新建型：_disposeWorld 摘 DOM 与监听器）
+    this.emoteScreen = null;      // B63 表情动作窗口（新建型：_disposeWorld 摘 DOM）
     this.ruins = null;            // 可动手解开的遗迹（新建型：start 创建 / _disposeWorld 释放）
     this._ruinPuzzles = new Map(); // 当前登记的机关定义（key -> puzzle；开门与游记要用）
     this._ruinScanAt = 0;         // 目标机关集扫描节流时间戳（performance.now）
@@ -291,7 +294,8 @@ export class Game {
       (this.guideScreen && this.guideScreen.visible) ||
       (this.waymarkScreen && this.waymarkScreen.visible) ||
       (this.raceScreen && this.raceScreen.visible) ||
-      (this.playerListScreen && this.playerListScreen.visible));
+      (this.playerListScreen && this.playerListScreen.visible) ||
+      (this.emoteScreen && this.emoteScreen.visible));
   }
 
   // B38 L3：聊天命令解析——/msg 私聊、/t 队伍、/team 组队；其余（含 /room /seed 等服务器命令）原样走房间频道
@@ -444,6 +448,7 @@ export class Game {
     // B58 教程/成就：横幅与手册摘 DOM，进度随世界清空（换维由 _composeSwitchLoadData 透传）
     if (this.noticeBanner) { this.noticeBanner.dispose(); this.noticeBanner = null; }
     if (this.guideScreen) { this.guideScreen.dispose(); this.guideScreen = null; }
+    if (this.emoteScreen) { this.emoteScreen.dispose(); this.emoteScreen = null; }
     this.progress = null;
     if (this.physics) this.physics.world = null;
     this.world = null;
@@ -789,6 +794,7 @@ export class Game {
     this.progress.reset(loadData ? loadData.progress : null);
     this.noticeBanner = new NoticeBanner();
     this.guideScreen = new GuideScreen(this);
+    this.emoteScreen = new EmoteScreen(this); // B63：表情窗口（新建型：_disposeWorld 摘 DOM）
 
     // 联机模式初始化：host 端跑怪物自然生成（事件同步）、绑定方块同步钩子、注册网络回调、创建聊天框
     if (this.networkMode && this.net) {
@@ -988,6 +994,18 @@ export class Game {
         if (this._anyInputBlockingUI()) return;
         if (this.raceScreen) this.raceScreen.show();
       }
+      // O 键：表情动作窗口（B63）。互斥规则与 N/B/H/G 同款；再按 O 合上。
+      // 动作本身由 playEmote 收口（本地动作器 + 冒泡提示 + 联机广播），窗口只负责选择。
+      if (e.code === 'KeyO') {
+        if (!this.running || this.spectating || (this.deathScreen && this.deathScreen.visible)) return;
+        if (this.pauseMenu && this.pauseMenu.visible) return;
+        if (this.chatBox && this.chatBox.input) return;
+        if (this.commandPanel && this.commandPanel.visible) return;
+        if (!this.emoteScreen) return;
+        if (this.emoteScreen.visible) { this.emoteScreen.hide(); return; }
+        if (this._anyInputBlockingUI()) return;
+        this.emoteScreen.show();
+      }
       // R/U/A：配方查询键。浮层内作用于悬浮/当前物品；
       // 背包/箱子/熔炉界面内悬浮物品按 R 查配方、按 U 查用途
       if ((e.code === 'KeyR' || e.code === 'KeyU' || e.code === 'KeyA') && this.recipeViewer
@@ -1059,6 +1077,11 @@ export class Game {
       // ESC 兜底：pointer lock 未激活时也切换暂停菜单（pointerlockchange 不会触发）
       if (e.code === 'Escape') {
         if (!this.running || (this.deathScreen && this.deathScreen.visible)) return;
+        // 表情窗口（B63）：ESC 先收窗口，不要顺着兜底逻辑再开暂停菜单
+        if (this.emoteScreen && this.emoteScreen.visible) {
+          this.emoteScreen.hide();
+          return;
+        }
         // 优先关闭命令面板
         if (this.commandPanel && this.commandPanel.visible) {
           this.commandPanel.hide();
@@ -1108,6 +1131,20 @@ export class Game {
       }
     });
     document.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  // B63：播放表情动作的**唯一入口**（窗口点选、命令面板、联机回放都走这里）。
+  // 本地职责只有三件：驱动第三人称动作器、给第一人称一句冒泡提示、联机时广播 id；
+  // 姿态解算在 Emotes.js / HumanoidAnimator，别在这里写关节角度。
+  playEmote(id) {
+    const def = getEmote(id);
+    if (!def || !this.running || this.paused) return false;
+    if (this.deathScreen && this.deathScreen.visible) return false;
+    if (this.playerModel && this.playerModel.animator) this.playerModel.animator.startEmote(def.id);
+    if (this.hud) this.hud.showToast(t(def.label));
+    audio.emote();
+    if (this.networkMode && this.net) this.net.sendEmote(def.id);
+    return true;
   }
 
   loop = (token = this._loopToken) => {

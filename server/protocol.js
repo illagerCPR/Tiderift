@@ -84,6 +84,10 @@ export const MSG = {
   // offered=true 献证候潮（带祭坛坐标）；done=true 听潮完成（带 startTs 启动四界同潮窗口）
   FINALE_STATE: 'finale_state',
 
+  // 表情动作（B63：纯表现层事件——只广播表情 id，各端本地解算姿态）
+  // C2S {id}：服务器校验 id 属于 Emotes.js 白名单后广播；S2C {id, emote}（id=发起者）
+  EMOTE: 'emote',
+
   // 玩家
   PLAYER_STATE: 'player_state',
   PLAYER_FULL: 'player_full',

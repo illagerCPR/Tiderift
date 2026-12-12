@@ -26,6 +26,8 @@ import { roomStats } from './stats.js';
 // B51 R4：四潮回响——法术表与形状校验（本机权威、服务器只做启用/形状/频率硬约束）
 import { sanitizeCast, spellDef, isMagicId, MAGIC_PVP_DAMAGE_CAP, checkOverload } from './magic.js';
 import { OVERLOAD_SPELL_ID } from '../src/content/magic/defs.js';
+// B63：表情动作 id 白名单（与客户端同一份纯模块——服务器只转发合法 id，不解算姿态）
+import { isEmoteId } from '../src/entity/anim/Emotes.js';
 
 // B51：额外内容世界清单（与客户端共用同一份纯模块：规范化/启用列表/序列化）
 import {
@@ -1381,6 +1383,7 @@ export class Room {
       case MSG.FINALE_STATE: this.onFinaleState(player, msg); break;
       case MSG.SKIN_SET: this.onSkinSet(player, msg); break;
       case MSG.PLAYER_STATE: this.onPlayerState(player, msg); break;
+      case MSG.EMOTE: this.onEmote(player, msg); break;
       case MSG.PLAYER_FULL: this.onPlayerFull(player, msg); break;
       case MSG.ATTACK_PLAYER: this.onAttack(player, msg); break;
       case MSG.PLAYER_DIED: this.onPlayerDied(player, msg); break;
@@ -2576,6 +2579,14 @@ export class Room {
     };
     if (typeof player.rtt === 'number') state.rtt = player.rtt;
     this.broadcastDim(MSG.PLAYER_STATE, state, player.dim, player.id);
+  }
+
+  // B63：表情动作广播（纯表现层事件）。服务器只做白名单校验 + 同维度转发（不含发起者本人）：
+  // 不结算任何数值、不进账本、不落盘——重连或新加入者不会"重播"别人上一次的表情。
+  onEmote(player, msg) {
+    const id = String(msg.id || '');
+    if (!isEmoteId(id)) return;
+    this.broadcastDim(MSG.EMOTE, { id: player.id, emote: id }, player.dim, player.id);
   }
 
   // 阶段10：校验客户端上报的完整快捷栏（≤9 槽，每项 null 或 {name,count}），非法整体丢弃

@@ -2,6 +2,7 @@
 import { ItemRegistry } from '../core/ItemRegistry.js';
 import { getDisplayName } from './itemName.js';
 import { drawIconInto } from '../render/BlockIcon.js';
+import { pinLtr } from './direction.js'; // B63：槽位顺序与数字键绑定，禁止 RTL 镜像
 
 export class Hotbar {
   constructor(inventory) {
@@ -31,6 +32,7 @@ export class Hotbar {
       this.el.appendChild(slot);
       this.slots.push({ el: slot, canvas, count });
     }
+    pinLtr(this.el);           // B63：1..9 从左到右固定（数字键与槽位一一对应）
     document.body.appendChild(this.el);
     this._sig = new Array(9).fill(null); // 槽位内容签名（name|count），未变化不重绘
     this._sel = new Array(9).fill(null); // 选中态缓存
@@ -44,6 +46,7 @@ export class Hotbar {
       pointer-events: none; display: none; text-shadow: 1px 1px 0 #000;
       border-radius: 2px;
     `;
+    pinLtr(this.namePopup);    // 物品名不受 RTL 影响
     document.body.appendChild(this.namePopup);
     this._popupTimer = 0;
   }

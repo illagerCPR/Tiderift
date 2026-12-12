@@ -261,6 +261,12 @@ export class RemotePlayer {
 
   playHit() { this.hitFlash = 0.2; }
 
+  // B63：播放远端玩家的表情动作（服务器只转发 id，姿态在本端由 HumanoidAnimator 解算）
+  playEmote(id) {
+    if (this.dead) return false;
+    return this.animator.startEmote(id);
+  }
+
   playDeath() {
     this.dead = true;
     this.group.visible = false;

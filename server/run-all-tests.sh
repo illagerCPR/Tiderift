@@ -74,6 +74,9 @@ PURE_NODE_SUITES=(
     build62-progress-lock       # B62 ② 命令面板教程与成就锁定（纯 node：冻结语义/解锁全部可见项/存档往返/旧档兼容）
     build62-sneak               # B62 ⑤ 左 Shift 下蹲（纯 node：动作器蹲伏权重与姿态/高度切换/isBlockedAt 几何/联机字段/源码绊线）
     build62-ui                  # B62 ③④⑥ 工作台形态·主界面精简·网页图标（纯 node：渲染分支顺序/卡片接线/文案移除/图标文件）
+    build63-emote               # B63 ① 表情动作（纯 node：六种预置姿态特征/权重包络/叠加层接管/单臂外展落点/联机白名单与接线）
+    build63-rtl                 # B63 ② 阿拉伯语 RTL（纯 node：语言→方向映射/贴边锚点镜像/钉 LTR 与 bidi/接线与源码绊线）
+    build63-release-notes       # B63 ③ Release 自动化（纯 node：提交标题解析/分组/渲染/CLI/三条工作流接线与触发口径）
     end-dragon                 # 末影龙 Boss 回归（纯 node：类型注册/柱顶水晶/DragonAI 状态机/击败链路/末地门控）
     end-gateway                # 龙败奖励链回归（纯 node：折跃门注册/选址/建门/角度配对/返程喷泉门/幂等门控）
     end-city                   # 末地城结构回归（纯 node：方块/潜影贝注册/选址漏斗/落地/箱子三向/loot 保底/确定性）
@@ -169,7 +172,7 @@ if [ "$port_ready" -ne 1 ]; then
 fi
 
 failed=0
-for t in test-mp test-store test-admin test-stage5 test-stage6 test-stage10 test-stage11 test-idea2 test-profile test-idea4 test-t5 test-dim test-reconnect test-skinlog test-hardening-net test-hardening-edge test-hardening-store test-journal test-waymark test-race test-blueprint test-ruin test-flow test-furnace test-stage12 test-extra-content test-industry test-magic test-extra-synergy test-extra-matrix; do
+for t in test-mp test-store test-admin test-stage5 test-stage6 test-stage10 test-stage11 test-idea2 test-emote test-profile test-idea4 test-t5 test-dim test-reconnect test-skinlog test-hardening-net test-hardening-edge test-hardening-store test-journal test-waymark test-race test-blueprint test-ruin test-flow test-furnace test-stage12 test-extra-content test-industry test-magic test-extra-synergy test-extra-matrix; do
     echo "=== $t ==="
     if node "server/$t.mjs"; then
         echo "$t: OK"

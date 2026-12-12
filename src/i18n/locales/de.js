@@ -1014,4 +1014,13 @@ export const de = {
   '在回响仪台调谐一次': 'Stimme einen Resonanztisch ab',
   '风压超载': 'Windüberlast',
   '对潮工机器施展风压超载': 'Wirke Windüberlast auf eine Gezeitenmaschine',
+  // ── B63 表情动作 ──
+  '表情': 'Emote',
+  '挥手': 'Winken',
+  '鞠躬': 'Verbeugen',
+  '欢呼': 'Jubeln',
+  '舞动': 'Tanzen',
+  '指向': 'Zeigen',
+  '大笑': 'Lachen',
+  '点选动作，Esc 或点击空白处关闭': 'Emote wählen – Esc oder außerhalb klicken zum Schließen',
 };

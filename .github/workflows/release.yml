@@ -1,0 +1,113 @@
+name: Release
+
+# 推送发布 tag（`beta-build-<X>`）即自动产出一次完整发布：
+#   构建前端 → 打包 dist（tar.gz + zip + SHA256SUMS）→ 按提交规范生成 Release note → 创建/更新 GitHub Release。
+#
+# 为什么 Pages / Docker 都以 tag push 为触发点，而不用 `release: published`：
+#   本工作流用仓库自带的 GITHUB_TOKEN 创建 Release，而 GitHub 的规定是「用 GITHUB_TOKEN 触发的事件
+#   不会再生新的 workflow run」（防递归），所以 `release: published` 写在这里的兄弟工作流**收不到**
+#   这个 Release。把 deploy-pages.yml / docker.yml 的触发改为 `push: tags: beta-build-*` 后，
+#   一次 tag push 同时触发三条互不依赖的流水线，既不会漏部署，也不会出现同 ref 互相取消的旧问题。
+#
+# 手动重跑：Actions → Release → Run workflow → 在「Use workflow from」里选择已存在的 tag
+#（dispatch 的 github.ref_name 就是该 tag）；已存在的 Release 会被更新而不是报错。
+on:
+  push:
+    tags:
+      - 'beta-build-*'
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build artifacts and publish release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          # 生成说明要读上一个发布 tag 到当前 tag 的提交，浅克隆不够
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Resolve tag
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          case "$tag" in
+            beta-build-*) ;;
+            *) echo "::error::触发 ref 不是发布 tag（得到 $tag）；请推送 beta-build-<X> tag，或在 dispatch 时选择该 tag"; exit 1 ;;
+          esac
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=${tag#beta-build-}" >> "$GITHUB_ENV"
+          echo "发布 tag：$tag"
+
+      # 版本纪律：src/version.js 的 BUILD 必须与 tag 号一致（曾发生过连发多个 Release 而常量没升）
+      - name: Verify version constant matches tag
+        run: |
+          set -euo pipefail
+          actual=$(node -e "import('./src/version.js').then((m) => console.log(m.BUILD))")
+          if [ "$actual" != "$BUILD_NUMBER" ]; then
+            echo "::error::src/version.js 的 BUILD=$actual，与 tag 的 Build $BUILD_NUMBER 不一致"
+            exit 1
+          fi
+          echo "版本常量核对通过：BUILD=$actual"
+
+      - name: Install dependencies
+        run: npm ci --no-fund --no-audit
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Package build artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          # dist 的顶层内容即站点根目录（index.html 在包里最外层，解压即可托管）
+          tar -C dist -czf "release/tiderift-${TAG}-dist.tar.gz" .
+          (cd dist && zip -rq "../release/tiderift-${TAG}-dist.zip" .)
+          (cd release && sha256sum ./*.tar.gz ./*.zip > SHA256SUMS.txt)
+          ls -lh release
+
+      - name: Generate release notes
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          node scripts/release-notes.mjs \
+            --tag "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --url "https://www.illageraris.dpdns.org/Tiderift/" \
+            --out release/RELEASE_NOTES.md
+          head -40 release/RELEASE_NOTES.md
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          title="Tiderift Beta Build ${BUILD_NUMBER}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在：更新说明并覆盖产物"
+            gh release edit "$TAG" --title "$title" --notes-file release/RELEASE_NOTES.md
+            gh release upload "$TAG" release/tiderift-*.tar.gz release/tiderift-*.zip release/SHA256SUMS.txt --clobber
+          else
+            echo "创建 Release $TAG"
+            gh release create "$TAG" \
+              --title "$title" \
+              --notes-file release/RELEASE_NOTES.md \
+              --verify-tag \
+              release/tiderift-*.tar.gz release/tiderift-*.zip release/SHA256SUMS.txt
+          fi
+          gh release view "$TAG" --json tagName,name,url,assets --jq '{tagName,name,url,assets:[.assets[].name]}'
