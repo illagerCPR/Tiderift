@@ -2,7 +2,7 @@
 import { SaveSystem } from '../core/SaveSystem.js';
 import {
   buildSaveFile, decodeSaveFile, sanitizeSaveData, summarize, formatBytes,
-  droppedCount, SaveTransferError, SAVE_IMPORT_ERROR_KEYS,
+  droppedCount, SaveTransferError, SAVE_IMPORT_ERROR_KEYS, MAX_UNCOMPRESSED_BYTES,
 } from '../core/SaveTransfer.js';
 import { BIOME_SCALES, DEFAULT_BIOME_SCALE, safeBiomeScale } from '../world/biomes.js';
 import { ensureStoneStyles } from './StoneStyle.js';
@@ -10,6 +10,7 @@ import { VERSION_LABEL } from '../version.js';
 import { t, getLocale, onLocaleChange } from '../i18n/index.js';
 import { globeIconDataUri } from './LanguageScreen.js';
 import { anchorToSide } from './direction.js'; // B63：LTR/RTL 贴边镜像
+import { escapeHtml } from './escapeHtml.js';
 import { shirtIconDataUri } from './SkinScreen.js';
 import { getLanHost, setLanHost, normalizeLanHost, lanWsUrl, probeLanServer } from '../net/lanStatus.js';
 import { normalizeExtraContent, EXTRA_IDS, EXTRA_LABEL_KEYS } from '../content/ExtraContent.js';
@@ -31,12 +32,6 @@ const MODE_COLOR = {
   spectator: { bg: '#4a4a8a', border: '#2a2a5a' }
 };
 const DIM_LABEL = { overworld: '主世界', nether: '下界', end: '末地', aether: '天域' };
-
-function escapeHtml(s) {
-  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
-    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
-  ));
-}
 
 // B51：额外内容徽标文本（存档槽 / 导入摘要共用）。双关返回空串，由调用方决定是否显示「无」。
 function extrasBadgeLabel(manifest) {
@@ -262,10 +257,12 @@ export class MenuScreen {
       } else {
         const c = MODE_COLOR[s.gamemode] || MODE_COLOR.creative;
         const time = s.timestamp ? new Date(s.timestamp).toLocaleString(getLocale(), { hour12: false }) : t('未知');
-        const dim = s.dimension && s.dimension !== 'overworld' ? ` · ${t(DIM_LABEL[s.dimension] || s.dimension)}` : '';
-        const bs = s.biomeScale && s.biomeScale !== 'small' ? ` · ${t('群系:{label}', { label: t((BIOME_SCALES[s.biomeScale] || BIOME_SCALES.small).label) })}` : '';
+        const slotTitle = escapeHtml(t('槽 {n} · {m}', { n: s.slot, m: t(MODE_LABEL[s.gamemode] || String(s.gamemode)) }));
+        const dim = s.dimension && s.dimension !== 'overworld' ? ` · ${escapeHtml(t(DIM_LABEL[s.dimension] || String(s.dimension)))}` : '';
+        const bs = s.biomeScale && s.biomeScale !== 'small' ? ` · ${escapeHtml(t('群系:{label}', { label: t((BIOME_SCALES[s.biomeScale] || BIOME_SCALES.small).label) }))}` : '';
         const extrasLabel = extrasBadgeLabel(s.extraContent); // B51：存档徽标「工业 / 魔法」
-        const ex = extrasLabel ? ` · <span style="color:#9fd89f;">${extrasLabel}</span>` : '';
+        const ex = extrasLabel ? ` · <span style="color:#9fd89f;">${escapeHtml(extrasLabel)}</span>` : '';
+        const seedText = escapeHtml(t('种子 {seed}', { seed: s.seed }));
         html += `
           <div class="slot" data-slot="${s.slot}" style="
             display:flex; align-items:center; gap:12px; width:460px; min-height:60px;
@@ -273,8 +270,8 @@ export class MenuScreen {
             background: rgba(0,0,0,0.35); border: 2px solid ${c.border}; cursor: pointer;">
             <div style="font-size:20px; color:#5f5;">●</div>
             <div style="flex:1; display:flex; flex-direction:column; gap:2px;">
-              <div style="font-size:14px; font-weight:bold; color:#fff;">${t('槽 {n} · {m}', { n: s.slot, m: t(MODE_LABEL[s.gamemode] || s.gamemode) })}${dim}${bs}${ex}${s.cheatsEnabled ? ` · <span style="color:#fc5;">${t('作弊')}</span>` : ''}</div>
-              <div style="font-size:11px; color:#bbb;">${time} · ${t('种子 {seed}', { seed: s.seed })}${s.cheatsEnabled ? ` · ${t('命令已启用')}` : ''}</div>
+              <div style="font-size:14px; font-weight:bold; color:#fff;">${slotTitle}${dim}${bs}${ex}${s.cheatsEnabled ? ` · <span style="color:#fc5;">${t('作弊')}</span>` : ''}</div>
+              <div style="font-size:11px; color:#bbb;">${escapeHtml(time)} · ${seedText}${s.cheatsEnabled ? ` · ${t('命令已启用')}` : ''}</div>
               ${s.finaleDone ? `<div style="font-size:12px; color:#ffd98a; letter-spacing:1px; text-shadow: 0 0 8px rgba(255,200,90,0.4);">✦ ${t('已通关 · 潮归其位')} ✦</div>` : ''}
             </div>
             <button class="cw-stone-btn" data-export="${s.slot}" style="
@@ -462,6 +459,7 @@ export class MenuScreen {
     if (!file) return;
     this._setSingleHint(t('读取存档中…'), '#9cf');
     try {
+      if (file.size > MAX_UNCOMPRESSED_BYTES) throw new SaveTransferError('too-large');
       const bytes = new Uint8Array(await file.arrayBuffer());
       const parsed = await decodeSaveFile(bytes);
       const { data, dropped } = sanitizeSaveData(parsed.save);
@@ -498,9 +496,9 @@ export class MenuScreen {
         <div style="font-size:19px; font-weight:bold; margin-bottom:10px;">${t('导入存档')}</div>
         <div style="font-size:12px; color:#bbb; line-height:1.8; margin-bottom:12px; word-break:break-all;">
           ${t('文件：{name}', { name: escapeHtml(fileName) })}<br/>
-          ${t('存档摘要：{mode} · {dim} · {time}', { mode: modeLabel, dim: dimLabel, time })}<br/>
-          ${t('种子 {seed}', { seed: summary.seed })} · ${formatBytes(fileSize)} · ${t('方块 {n}', { n: summary.blocks })}<br/>
-          ${t('额外内容：{list}', { list: extrasBadgeLabel(summary.extraContent) || t('无') })}
+          ${escapeHtml(t('存档摘要：{mode} · {dim} · {time}', { mode: modeLabel, dim: dimLabel, time }))}<br/>
+          ${escapeHtml(t('种子 {seed}', { seed: summary.seed }))} · ${formatBytes(fileSize)} · ${escapeHtml(t('方块 {n}', { n: summary.blocks }))}<br/>
+          ${escapeHtml(t('额外内容：{list}', { list: extrasBadgeLabel(summary.extraContent) || t('无') }))}
           ${cleaned > 0 ? `<br/><span style="color:#fc5;">${t('已清理 {n} 条异常数据', { n: cleaned })}</span>` : ''}
         </div>
         <div style="font-size:13px; margin-bottom:6px; color:#ddd;">${t('选择导入到哪个存档槽')}</div>
@@ -542,7 +540,7 @@ export class MenuScreen {
         <div style="display:flex; gap:8px; margin-bottom:8px; align-items:center; font-size:13px;">
           <label>${t('昵称')}</label>
           <input type="text" dir="auto" id="mp-name" maxlength="16" style="padding:5px 8px; background:rgba(0,0,0,0.4); border:1px solid #555; color:#fff; width:90px; font-size:13px;" placeholder="${t('玩家')}" />
-          <span style="font-size:11px; color:#aaa;">${t('连接地址（主界面右下角可改）：')}${lanWsUrl(getLanHost())}</span>
+          <span style="font-size:11px; color:#aaa;">${t('连接地址（主界面右下角可改）：')}${escapeHtml(lanWsUrl(getLanHost()))}</span>
         </div>
         <div style="display:flex; gap:8px; margin-bottom:8px; align-items:center; font-size:13px;">
           <label>${t('房间名')}</label>
@@ -562,7 +560,7 @@ export class MenuScreen {
         <div style="display:flex; gap:10px; align-items:center;">
           <button id="mp-host" class="cw-stone-btn" style="padding:8px 16px; font-size:13px;">${t('创建房间')}</button>
           <button id="mp-join" class="cw-stone-btn" style="padding:8px 16px; font-size:13px;">${t('加入房间')}</button>
-          <div id="mp-status" style="font-size:12px; color:${st ? st.color : '#9cf'};">${st ? st.text : ''}</div>
+          <div id="mp-status" style="font-size:12px; color:${escapeHtml(st ? st.color : '#9cf')};">${escapeHtml(st ? st.text : '')}</div>
         </div>
       </div>
       <div style="width:520px; font-size:11px; color:#aaa; line-height:1.6; margin-bottom:16px;">

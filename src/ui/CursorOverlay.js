@@ -1,6 +1,7 @@
 // CursorOverlay.js -- 物品界面光标层组合件：手持物品图标 + 悬浮提示 + document 级监听
 // ChestScreen / FurnaceScreen / InventoryScreen / TradeScreen 共用；dispose() 幂等。
 import { getDisplayName } from './itemName.js';
+import { escapeHtml } from './escapeHtml.js';
 import { t } from '../i18n/index.js';
 
 export const CURSOR_SIZE = 44;    // 手持物品图标框边长（与下方 CSS 一致）
@@ -18,9 +19,9 @@ export function tooltipPos(clientX, clientY) {
 
 // 纯逻辑：悬浮提示内容 —— 有 lore 时「名称 + 残文行」富文本，否则纯文本名称
 export function tooltipContent(name, lore = null) {
-  const title = getDisplayName(name);
-  if (!lore || !lore.length) return { text: title };
-  const rows = lore.map((l) => `<div style="color:#9fb3c8; font-style:italic; margin-top:2px;">${t(l)}</div>`).join('');
+  const title = escapeHtml(getDisplayName(name));
+  if (!lore || !lore.length) return { text: getDisplayName(name) };
+  const rows = lore.map((l) => `<div style="color:#9fb3c8; font-style:italic; margin-top:2px;">${escapeHtml(t(l))}</div>`).join('');
   return { html: `<div>${title}</div>${rows}` };
 }
 

@@ -13,6 +13,11 @@ import { ItemRegistry } from './ItemRegistry.js';
 import { normalizeExtraContent, serializeExtraContent } from '../content/ExtraContent.js';
 import { sanitizeMachineState } from './Industry.js';
 import { normalizeProgress } from './ProgressState.js';
+import { Journal } from './Journal.js';
+import { Waymarks } from './Waymarks.js';
+import { Ruins } from './Ruins.js';
+import { RaceTracks } from './RaceTracks.js';
+import { BLUEPRINT_LIMITS, validateBlueprint } from './Blueprints.js';
 
 export const SAVE_FILE_FORMAT = 'tiderift-save';
 export const SAVE_FILE_VERSION = 1;
@@ -157,6 +162,8 @@ export function parseSaveText(text) {
 export async function decodeSaveFile(input) {
   const bytes = toUint8(input);
   if (!bytes || bytes.length === 0) throw new SaveTransferError('unreadable');
+  // R4：未压缩 .json 与压缩文件本身同样限制在 32MB 内（先于整段解码，避免先吃内存）
+  if (bytes.length > MAX_UNCOMPRESSED_BYTES) throw new SaveTransferError('too-large');
   let text;
   if (isGzipBytes(bytes)) {
     try { text = await gunzipBytes(bytes); } catch (e) {
@@ -185,6 +192,27 @@ function stackLimitOf(name) {
   return 64;
 }
 
+// R4：潜影盒内容深度净化（与 server/room.js sanitizeItemData 同口径：27 槽以内、
+// 不认得/非法槽/盒中盒整体拒绝视为无 data；输出规范 {name,count} 形状）。
+function sanitizeItemData(raw, dropped, counterKey) {
+  if (raw == null) return null;
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 27) { dropped[counterKey]++; return null; }
+  const out = [];
+  for (let i = 0; i < raw.length; i++) {
+    const s = raw[i];
+    if (!s) { out.push(null); continue; }
+    if (typeof s !== 'object' || Array.isArray(s)) { dropped[counterKey]++; return null; }
+    const name = typeof s.name === 'string' ? s.name : (typeof s.n === 'string' ? s.n : '');
+    if (!name || name.length > MAX_NAME_LEN) { dropped[counterKey]++; return null; }
+    if (!ItemRegistry.getByName(name) && !BlockRegistry.getByName(name)) { dropped[counterKey]++; return null; }
+    if (s.data != null || s.d != null) { dropped[counterKey]++; return null; }
+    const count = Math.floor(finite(s.count !== undefined ? s.count : s.c, 1));
+    if (count <= 0) { dropped[counterKey]++; return null; }
+    out.push({ name, count: clamp(count, 1, stackLimitOf(name)) });
+  }
+  return out;
+}
+
 function sanitizeStack(raw, dropped) {
   if (raw == null) return null;
   if (typeof raw !== 'object' || Array.isArray(raw)) { dropped.items++; return null; }
@@ -193,8 +221,13 @@ function sanitizeStack(raw, dropped) {
   if (!ItemRegistry.getByName(name) && !BlockRegistry.getByName(name)) { dropped.items++; return null; }
   const count = Math.floor(finite(raw.c !== undefined ? raw.c : raw.count, 1));
   if (count <= 0) { dropped.items++; return null; } // 0 数量无意义，丢弃
-  const data = raw.d !== undefined ? raw.d : (raw.data !== undefined ? raw.data : null);
-  return { n: name, c: clamp(count, 1, stackLimitOf(name)), d: data ?? null };
+  const dataRaw = raw.d !== undefined ? raw.d : (raw.data !== undefined ? raw.data : null);
+  let data = null;
+  if (dataRaw != null) {
+    if (name === 'shulker_box') data = sanitizeItemData(dataRaw, dropped, 'items');
+    else dropped.items++; // 只有潜影盒允许附加数据；其它物品的 data 一律丢弃
+  }
+  return { n: name, c: clamp(count, 1, stackLimitOf(name)), d: data };
 }
 
 // 容器/熔炉槽位形状是 {name,count,data}（与 Inventory 的存档形状 {n,c,d} 不同）
@@ -206,8 +239,11 @@ function sanitizeSlotStack(raw, dropped) {
   if (!ItemRegistry.getByName(name) && !BlockRegistry.getByName(name)) { dropped.containers++; return null; }
   const count = Math.floor(finite(raw.count !== undefined ? raw.count : raw.c, 1));
   if (count <= 0) { dropped.containers++; return null; }
-  const data = raw.data !== undefined ? raw.data : (raw.d !== undefined ? raw.d : null);
-  return { name, count: clamp(count, 1, stackLimitOf(name)), data: data ?? null };
+  const dataRaw = raw.data !== undefined ? raw.data : (raw.d !== undefined ? raw.d : null);
+  const data = dataRaw == null ? null
+    : (name === 'shulker_box' ? sanitizeItemData(dataRaw, dropped, 'containers')
+      : (dropped.containers++, null));
+  return { name, count: clamp(count, 1, stackLimitOf(name)), data };
 }
 
 function sanitizeInventory(raw, dropped) {
@@ -332,8 +368,66 @@ function sanitizeBedSpawn(raw) {
   };
 }
 
-function sanitizePlainObject(raw) {
-  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+// R4：红石账本深度净化（坐标键 + boolean/数字值；字符串 timer 等脏值丢弃）
+function sanitizeRedstone(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const powered = Object.create(null);
+  if (raw.powered && typeof raw.powered === 'object' && !Array.isArray(raw.powered)) {
+    for (const [key, val] of Object.entries(raw.powered)) {
+      if (DANGEROUS_KEYS.has(key) || !COORD_KEY.test(key) || key.length > MAX_COORD_KEY_LEN) continue;
+      powered[key] = !!val;
+    }
+  }
+  const timers = Object.create(null);
+  if (raw.timers && typeof raw.timers === 'object' && !Array.isArray(raw.timers)) {
+    for (const [key, val] of Object.entries(raw.timers)) {
+      if (DANGEROUS_KEYS.has(key) || !COORD_KEY.test(key) || key.length > MAX_COORD_KEY_LEN) continue;
+      const n = finite(val, 0);
+      if (n > 0) timers[key] = clamp(n, 0, 1e6);
+    }
+  }
+  return { powered, timers };
+}
+
+// R4：游记/航标/遗迹/赛道复用各自模块的 reset → serialize（单一真相，已自带上限与控制字符清洗）
+function sanitizeJournal(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  try { const j = new Journal(null); j.reset(raw); return j.serialize(); } catch { return null; }
+}
+
+function sanitizeWaymarks(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  try { return new Waymarks().reset(raw).serialize(); } catch { return null; }
+}
+
+function sanitizeRuins(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  try { return new Ruins(null).reset(raw).serialize(); } catch { return null; }
+}
+
+function sanitizeRaces(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  try { const r = new RaceTracks(null); r.reset(raw); return r.serialize(); } catch { return null; }
+}
+
+// 个人蓝图：逐项按 validateBlueprint 校验、只留规范字段（防未知字段/超限条目进存档）
+function sanitizeBlueprints(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const bp of raw) {
+    if (!bp || typeof bp !== 'object' || Array.isArray(bp)) continue;
+    if (bp.byId !== '' || !validateBlueprint(bp).ok) continue;
+    if (seen.has(bp.id)) continue;
+    seen.add(bp.id);
+    out.push({
+      id: bp.id, name: bp.name, dim: bp.dim, rev: bp.rev, byId: '',
+      size: { x: bp.size.x, y: bp.size.y, z: bp.size.z },
+      palette: [...bp.palette], data: bp.data,
+    });
+    if (out.length >= BLUEPRINT_LIMITS.roomCount) break;
+  }
+  return out;
 }
 
 // 净化存档：只修已知字段、保留未知字段（跳过原型污染键）；返回 { data, dropped }
@@ -388,12 +482,12 @@ export function sanitizeSaveData(raw) {
   out.finalePrimordial = sanitizePoint(raw.finalePrimordial);
   out.bedSpawn = sanitizeBedSpawn(raw.bedSpawn);
   out.sky = { time: clamp(finite(raw.sky && raw.sky.time, 0.35), 0, 1) };
-  out.redstone = sanitizePlainObject(raw.redstone);
-  out.journal = sanitizePlainObject(raw.journal);
-  out.waymarks = sanitizePlainObject(raw.waymarks);
-  out.ruins = sanitizePlainObject(raw.ruins);
-  out.races = sanitizePlainObject(raw.races);
-  out.blueprints = Array.isArray(raw.blueprints) ? raw.blueprints : [];
+  out.redstone = sanitizeRedstone(raw.redstone);
+  out.journal = sanitizeJournal(raw.journal);
+  out.waymarks = sanitizeWaymarks(raw.waymarks);
+  out.ruins = sanitizeRuins(raw.ruins);
+  out.races = sanitizeRaces(raw.races);
+  out.blueprints = sanitizeBlueprints(raw.blueprints);
   // B58：教程/成就进度——按同一份纯函数净化（未知字段丢弃、计数夹取），不信任导入文件
   out.progress = normalizeProgress(raw.progress);
 

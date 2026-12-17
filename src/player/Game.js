@@ -46,6 +46,7 @@ import { RaceHud } from '../ui/RaceHud.js';
 import { t } from '../i18n/index.js';
 import { tName } from '../i18n/name.js';
 import { getDisplayName } from '../ui/itemName.js';
+import { escapeHtml } from '../ui/escapeHtml.js';
 import { FurnaceScreen } from '../ui/FurnaceScreen.js';
 import { MachineScreen } from '../ui/MachineScreen.js'; // B52 R2：潮工机器界面
 import { RecipeViewer } from '../ui/RecipeViewer.js';
@@ -856,7 +857,7 @@ export class Game {
       this._disposeWorld();
       const loading = document.getElementById('loading');
       if (loading) {
-        loading.innerHTML = `<div style="color:#f88;font-size:16px;text-align:center;padding:20px;">${t('游戏启动失败: {msg}', { msg: e.message })}<br><br>${t('请按 F5 刷新或清除 localStorage 后重试')}</div>`;
+        loading.innerHTML = `<div style="color:#f88;font-size:16px;text-align:center;padding:20px;">${escapeHtml(t('游戏启动失败: {msg}', { msg: e.message }))}<br><br>${escapeHtml(t('请按 F5 刷新或清除 localStorage 后重试'))}</div>`;
       }
     }
   }

@@ -993,7 +993,7 @@ const { ru } = await import('../src/i18n/locales/ru.js');
 const { es } = await import('../src/i18n/locales/es.js');
 const { pt } = await import('../src/i18n/locales/pt.js');
 const { SaveSystem, normalizeSaveData, SAVE_VERSION } = await import('../src/core/SaveSystem.js');
-const { buildSaveFile, decodeSaveFile, parseSaveText, sanitizeSaveData, makeFileName, summarize, formatBytes, isGzipBytes, gunzipBytes, SaveTransferError, SAVE_FILE_FORMAT, SAVE_FILE_VERSION, SAVE_IMPORT_ERROR_KEYS } = await import('../src/core/SaveTransfer.js');
+const { buildSaveFile, decodeSaveFile, parseSaveText, sanitizeSaveData, makeFileName, summarize, formatBytes, isGzipBytes, gunzipBytes, SaveTransferError, SAVE_FILE_FORMAT, SAVE_FILE_VERSION, SAVE_IMPORT_ERROR_KEYS, MAX_UNCOMPRESSED_BYTES } = await import('../src/core/SaveTransfer.js');
 const { BUILD } = await import('../src/version.js');
 const { BlockRegistry } = await import('../src/core/BlockRegistry.js');
 const { ItemRegistry } = await import('../src/core/ItemRegistry.js');
@@ -1164,6 +1164,11 @@ function sampleSave(extra = {}) {
   let bombCode = '';
   try { await decodeSaveFile(bombBytes); } catch (e) { bombCode = e instanceof SaveTransferError ? e.code : 'x'; }
   ok(bombCode === 'too-large', `33MB 解压输入被默认上限拒绝 (got ${bombCode})`);
+
+  const hugeUncompressed = new Uint8Array(MAX_UNCOMPRESSED_BYTES + 1);
+  let hugeCode = '';
+  try { await decodeSaveFile(hugeUncompressed); } catch (e) { hugeCode = e instanceof SaveTransferError ? e.code : 'x'; }
+  ok(hugeCode === 'too-large', `未压缩输入超过 32MB 上限被拒 (got ${hugeCode})`);
 }
 
 // ── ⑥ 净化：玩家数值与坐标 ──
@@ -1189,7 +1194,8 @@ function sampleSave(extra = {}) {
       { n: 'not_a_real_item', c: 1 },
       { n: 'stone', c: 0 },
       'garbage',
-      { n: 'stone', c: 3, d: { box: true } },
+      { n: 'shulker_box', c: 1, d: [{ name: 'diamond', count: 3 }, null] },
+      { n: 'stone', c: 1, d: { box: true } },
     ],
     armor: [{ n: 'iron_helmet', c: 1 }, null, null],
   };
@@ -1200,8 +1206,10 @@ function sampleSave(extra = {}) {
   ok(data.inventory.slots[1] === null, '未注册物品丢弃');
   ok(data.inventory.slots[2] === null, '数量 0 的物品丢弃');
   ok(data.inventory.slots[3] === null, '非对象槽位丢弃');
-  ok(data.inventory.slots[4].d && data.inventory.slots[4].d.box === true, '物品附加 data 保留（潜影盒）');
-  ok(dropped.items >= 3, `丢弃计数记录物品异常 (got ${dropped.items})`);
+  ok(Array.isArray(data.inventory.slots[4].d) && data.inventory.slots[4].d[0].name === 'diamond' &&
+    data.inventory.slots[4].d[0].count === 3, '潜影盒内容 data 深度净化并保留合法槽位');
+  ok(data.inventory.slots[5].d === null, '非潜影盒物品的 data 被丢弃');
+  ok(dropped.items >= 4, `丢弃计数记录物品异常 (got ${dropped.items})`);
 }
 
 // ── ⑧ 净化：方块/容器/熔炉账本 ──
@@ -1260,6 +1268,47 @@ function sampleSave(extra = {}) {
   ok(data.sky.time === 1, '天空时间钳到 [0,1]');
   ok(Array.isArray(data.blueprints) && data.blueprints.length === 0, '非数组蓝图回落空表');
   ok(data.finalCustomField && data.finalCustomField.keep === true, '未知字段原样保留（跨版本不丢）');
+}
+
+// ── ⑨b 净化：嵌套结构深度净化 + UI 转义（Build 65 R4）──
+{
+  const raw = JSON.parse(JSON.stringify(sampleSave()));
+  raw.redstone = { powered: { '1,2,3': true, bad: true }, timers: { '4,5,6': 0.5, '7,8,9': 'oops' } };
+  raw.journal = { evil: true, explored: { overworld: '0,0,plains;bad' }, discoveries: [] };
+  raw.waymarks = { evil: true, towers: { '10,20': { stage: 2, byName: 'Alice' }, bad: { stage: 3 } } };
+  raw.ruins = { evil: true, ruins: { 'overworld|tide_sluice|1|2': { state: 'solved', byName: 'Bob', at: 5 } }, claims: {} };
+  raw.races = { evil: true, tracks: [], records: [] };
+  raw.blueprints = [{ id: 'bad' }, { evil: true }];
+  const { data } = sanitizeSaveData(raw);
+  ok(data.redstone.powered['1,2,3'] === true && !('bad' in data.redstone.powered), '红石 powered 只保留坐标键');
+  ok(data.redstone.timers['4,5,6'] === 0.5 && !('7,8,9' in data.redstone.timers), '红石 timers 非数值被丢弃');
+  ok(data.journal && data.journal.version === 1 && !('evil' in data.journal), '游记按 Journal 规范序列化净化');
+  ok(data.waymarks && !('evil' in data.waymarks) && data.waymarks.towers['10,20'] && !('bad' in data.waymarks.towers), '航标按 Waymarks 规范净化');
+  ok(data.ruins && !('evil' in data.ruins) && data.ruins.ruins['overworld|tide_sluice|1|2'], '遗迹按 Ruins 规范净化');
+  ok(data.races && !('evil' in data.races) && Array.isArray(data.races.tracks), '赛道按 RaceTracks 规范净化');
+  ok(Array.isArray(data.blueprints) && data.blueprints.length === 0, '非法个人蓝图丢弃');
+
+  const rawBox = JSON.parse(JSON.stringify(sampleSave()));
+  rawBox.inventory = { slots: [
+    { n: 'shulker_box', c: 1, d: [{ name: 'stone', count: 1, data: [{ name: 'dirt', count: 1 }] }] },
+    { n: 'shulker_box', c: 1, d: [{ name: 'not_item', count: 1 }] },
+  ], armor: [] };
+  const boxData = sanitizeSaveData(rawBox);
+  ok(boxData.data.inventory.slots[0].d === null, '盒中盒 data 被拒（潜影盒内容清空）');
+  ok(boxData.data.inventory.slots[1].d === null, '未知物品的盒内槽被拒');
+
+  const { escapeHtml } = await import('../src/ui/escapeHtml.js');
+  const { tooltipContent } = await import('../src/ui/CursorOverlay.js');
+  const esc = escapeHtml("<img src=x onerror='1'>&'");
+  ok(!esc.includes('<') && esc.includes('&lt;img') && esc.includes('&amp;') && esc.includes('&#39;'), 'escapeHtml 转义特殊字符');
+  const tip = tooltipContent('<img src=x>', ['<b>lore</b>']);
+  ok(typeof tip.html === 'string' && !tip.html.includes('<img') && !tip.html.includes('<b>') &&
+    /&lt;img/i.test(tip.html) && tip.html.includes('&lt;b&gt;'), 'tooltipContent 对名称与 lore 转义');
+  const menuSrc2 = readFileSync(new URL('../src/ui/MenuScreen.js', import.meta.url), 'utf-8');
+  ok(menuSrc2.includes('const slotTitle = escapeHtml(') && menuSrc2.includes("escapeHtml(t('种子 {seed}'"), 'MenuScreen 槽位字段转义');
+  ok(menuSrc2.includes("escapeHtml(st ? st.text : '')") && menuSrc2.includes('escapeHtml(lanWsUrl(getLanHost()))'), 'MenuScreen LAN 状态/连接地址转义');
+  const gameSrc2 = readFileSync(new URL('../src/player/Game.js', import.meta.url), 'utf-8');
+  ok(gameSrc2.includes("escapeHtml(t('游戏启动失败: {msg}'"), 'Game 启动错误页消息转义');
 }
 
 // ── ⑩ 文件名 / 摘要 / 体积格式化 ──
@@ -1327,6 +1376,7 @@ function sampleSave(extra = {}) {
   ok(menuSrc.includes('导入将覆盖槽 {n} 的存档，确定继续吗？'), '覆盖前二次确认');
   ok(menuSrc.includes('SaveSystem.importData('), '导入落到 SaveSystem.importData');
   ok(menuSrc.includes('SaveSystem.exportSlotRaw('), '导出走 SaveSystem.exportSlotRaw');
+  ok(menuSrc.includes('file.size > MAX_UNCOMPRESSED_BYTES'), '导入前按 file.size 预检上限');
 }
 
 // ── ⑬ i18n：B43 新键 10 包在场 ──
