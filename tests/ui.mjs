@@ -1142,4 +1142,183 @@ const fakeEl = () => ({ style: {}, attrs: new Map(), setAttribute(k, v) { this.a
 }
 });
 
+// ── 输入门控与聊天框生命周期（Build 65 R6）─────────────────────────────
+await isolated(async () => {
+  const { ok } = await import('./harness.mjs');
+  const docListeners = new Map();
+  let pointerLocked = null;
+  let exitLockCalls = 0;
+  const makeEl = (tag) => ({
+    tagName: String(tag).toUpperCase(), style: {}, attrs: {}, children: [], parentNode: null,
+    innerHTML: '', value: '', _listeners: {},
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    getAttribute(k) { return this.attrs[k] ?? null; },
+    appendChild(c) { this.children.push(c); c.parentNode = this; return c; },
+    remove() {
+      if (this.parentNode) {
+        const i = this.parentNode.children.indexOf(this);
+        if (i >= 0) this.parentNode.children.splice(i, 1);
+      }
+      this.parentNode = null;
+    },
+    addEventListener(type, fn) { (this._listeners[type] || (this._listeners[type] = [])).push(fn); },
+    removeEventListener(type, fn) {
+      const a = this._listeners[type];
+      if (a) this._listeners[type] = a.filter((f) => f !== fn);
+    },
+    focus() { this.focused = true; },
+    dispatch(type, ev) { for (const fn of [...(this._listeners[type] || [])]) fn(ev); },
+  });
+  globalThis.document = {
+    body: makeEl('body'),
+    documentElement: makeEl('html'),
+    createElement: (tag) => makeEl(tag),
+    addEventListener(type, fn) {
+      (docListeners.get(type) || docListeners.set(type, []).get(type)).push(fn);
+    },
+    removeEventListener(type, fn) {
+      const a = docListeners.get(type);
+      if (a) docListeners.set(type, a.filter((f) => f !== fn));
+    },
+    get pointerLockElement() { return pointerLocked; },
+    exitPointerLock() { pointerLocked = null; exitLockCalls++; },
+  };
+  const dispatchDoc = (type, ev) => { for (const fn of [...(docListeners.get(type) || [])]) fn(ev); };
+  const keyEvent = (code, extra = {}) => ({
+    code, key: code, repeat: false, target: null, isComposing: false, keyCode: 0,
+    defaultPrevented: false, propagationStopped: false,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() { this.propagationStopped = true; },
+    ...extra,
+  });
+
+  const { ChatBox } = await import('../src/ui/ChatBox.js');
+  const makeGame = (overrides = {}) => ({
+    networkMode: true, running: true, paused: false,
+    controls: { enabled: true, requestLock() { this.lockRequests = (this.lockRequests || 0) + 1; } },
+    deathScreen: { visible: false }, pauseMenu: { visible: false }, commandPanel: { visible: false },
+    _anyInputBlockingUI() { return false; },
+    ...overrides,
+  });
+
+  // ① T 键门控：暂停 / 死亡 / 容器界面 / 暂停菜单 / 命令面板均不得打开聊天
+  {
+    const game = makeGame();
+    const chat = new ChatBox(game, () => {});
+    const tryOpen = () => { const ev = keyEvent('KeyT'); dispatchDoc('keydown', ev); return ev; };
+    game.paused = true;
+    let ev = tryOpen();
+    ok(chat.input === null && ev.defaultPrevented === false, 'ChatBox：暂停时 T 键不打开聊天');
+    game.paused = false;
+    game.deathScreen.visible = true;
+    ev = tryOpen();
+    ok(chat.input === null, 'ChatBox：死亡屏可见时 T 键不打开聊天');
+    game.deathScreen.visible = false;
+    let blocking = true;
+    game._anyInputBlockingUI = () => blocking;
+    ev = tryOpen();
+    ok(chat.input === null, 'ChatBox：容器/背包等阻断界面打开时 T 键不打开聊天');
+    blocking = false;
+    game.pauseMenu.visible = true;
+    ev = tryOpen();
+    ok(chat.input === null, 'ChatBox：暂停菜单可见时 T 键不打开聊天');
+    game.pauseMenu.visible = false;
+    game.commandPanel.visible = true;
+    ev = tryOpen();
+    ok(chat.input === null, 'ChatBox：命令面板可见时 T 键不打开聊天');
+    game.commandPanel.visible = false;
+
+    // ② 正常打开 + ESC 只关聊天（阻止冒泡），恢复 paused/controls 并请求指针锁
+    pointerLocked = {};
+    exitLockCalls = 0;
+    ev = tryOpen();
+    const input = chat.input;
+    ok(!!input && ev.defaultPrevented === true && game.paused === true &&
+      game.controls.enabled === false && exitLockCalls === 1,
+      'ChatBox：全部门控通过时 T 打开输入框、暂停并释放指针锁');
+    const esc = keyEvent('Escape');
+    input.dispatch('keydown', esc);
+    ok(chat.input === null && esc.defaultPrevented === true && esc.propagationStopped === true,
+      'ChatBox：ESC 关闭输入框并阻止冒泡到 Game（不会顺势开暂停菜单）');
+    ok(game.paused === false && game.controls.enabled === true && game.controls.lockRequests === 1,
+      'ChatBox：正常关闭恢复 paused=false / controls=true 并请求指针锁');
+
+    // ③ Enter 发送并关闭
+    ev = tryOpen();
+    chat.input.value = '  hello world  ';
+    const enter = keyEvent('Enter');
+    chat.input.dispatch('keydown', enter);
+    ok(chat.input === null && game.controls.enabled === true, 'ChatBox：Enter 发送后关闭并恢复控制');
+    chat.dispose();
+  }
+
+  // ④ close() 不再无条件启用 controls：打开前被禁用则关闭后保持禁用
+  {
+    const game = makeGame();
+    game.controls.enabled = false;
+    const chat = new ChatBox(game, () => {});
+    ok(chat.open() === true && game.controls.enabled === false && game.paused === true,
+      'ChatBox.open：controls 原本禁用时保持禁用');
+    chat.close();
+    ok(game.paused === false && game.controls.enabled === false && !game.controls.lockRequests,
+      'ChatBox.close：恢复打开前 controls.enabled=false（不再无条件 true）且不请求指针锁');
+    chat.dispose();
+  }
+
+  // ⑤ 打开期间出现暂停/死亡模态时，close 不覆盖模态状态
+  {
+    const game = makeGame();
+    const chat = new ChatBox(game, () => {});
+    chat.open();
+    game.pauseMenu.visible = true;
+    game.paused = true;
+    game.controls.enabled = false;
+    chat.close();
+    ok(game.paused === true && game.controls.enabled === false,
+      'ChatBox.close：若期间出现模态界面则不覆盖其暂停/禁用状态');
+    chat.dispose();
+  }
+
+  // ⑥ Controls：enabled=false 不记录按键，所有移动/跳跃/蹲伏/冲刺查询归零
+  {
+    const { Controls } = await import('../src/player/Controls.js');
+    const player = { yaw: 0, creative: false, emblemWorn: false, flying: false, velocity: { y: 0 } };
+    const c = new Controls({ requestPointerLock() {} }, player);
+    const kd = (code) => ({ code, target: null, isComposing: false, keyCode: 0, repeat: false });
+    const ku = (code) => ({ code });
+    c.enabled = false;
+    c.onKeyDown(kd('KeyW'));
+    c.onKeyDown(kd('Space'));
+    c.onKeyDown(kd('ShiftLeft'));
+    c.onKeyDown(kd('ControlLeft'));
+    ok(!c.keys.KeyW && !c.keys.Space && !c.keys.ShiftLeft && !c.keys.ControlLeft,
+      'Controls：enabled=false 时不记录新按键');
+    let mv = c.getMoveVector(0);
+    ok(mv.x === 0 && mv.z === 0 && !c.isJumping() && !c.isSneaking() && !c.isSprinting(),
+      'Controls：enabled=false 时移动/跳跃/蹲伏/冲刺查询全部归零');
+    c.enabled = false;
+    player.flying = false;
+    c.onKeyDown(kd('Space'));
+    c.onKeyDown(kd('Space'));
+    ok(player.flying === false, 'Controls：禁用态双空格不切换飞行');
+
+    c.enabled = true;
+    c.onKeyDown(kd('KeyW'));
+    c.onKeyDown(kd('Space'));
+    c.onKeyDown(kd('ShiftLeft'));
+    c.onKeyDown(kd('ControlLeft'));
+    mv = c.getMoveVector(0);
+    ok(c.keys.KeyW === true && c.isJumping() && c.isSneaking() && c.isSprinting() &&
+      Math.abs(mv.x) < 1e-9 && Math.abs(mv.z + 1) < 1e-9,
+      'Controls：启用后正常记录按键并返回移动向量/状态');
+    c.enabled = false;
+    mv = c.getMoveVector(0);
+    ok(c.keys.KeyW === true && mv.x === 0 && mv.z === 0 && !c.isJumping() && !c.isSneaking() && !c.isSprinting(),
+      'Controls：中途关闭后即使旧按键残留也不输出移动/跳跃');
+    c.onKeyUp(ku('KeyW'));
+    ok(c.keys.KeyW === false, 'Controls：禁用态 keyup 仍清理按键状态');
+    c.dispose();
+  }
+});
+
 finish('ui');

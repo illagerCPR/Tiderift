@@ -588,9 +588,11 @@ export class InteractionController {
               return CLICK_ABORT;
             }
           }
-          g.hand.swing(); // 阶段10：放置方块挥动
-          // B27：门/床/活板门形制放置（多格 + 朝向；失败不消耗）
-          if (blockDef.part && g._tryPlaceShaped(placeX, placeY, placeZ, blockDef)) {
+          // B27/Build 65 R6：门/床/活板门形制放置（多格 + 朝向）。失败必须原地中止——
+          // 旧实现失败后继续落入下方普通放置并扣物品，导致「上半被占仍放半扇门/扣物品」。
+          if (blockDef.part) {
+            if (!g._tryPlaceShaped(placeX, placeY, placeZ, blockDef)) return CLICK_ABORT;
+            g.hand.swing(); // 阶段10：放置方块挥动
             if (g.player.survival) {
               g.inventory.removeSelected(1);
               g.hotbar.update();
@@ -598,6 +600,7 @@ export class InteractionController {
             g.controls.mouseRight = false;
             return CLICK_CONSUMED;
           }
+          g.hand.swing(); // 阶段10：放置方块挥动
           // B28 定向面方块（箱子/熔炉/头颅）：正面朝玩家 → 放置时换成对应朝向态 ID
           // （家族态之间共享同一物品；掉落/取物经 baseBlock 映射回基础名）
           // B36 F-1：facingAway 家族（漏斗）出料口背对玩家；其余朝向家族仍正面朝玩家

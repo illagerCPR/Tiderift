@@ -1223,7 +1223,7 @@ export class NetworkManager {
     this._applyingRemote = true;
     try {
       world.setBlock(x, y, z, id); // 远端修改也写入本地账本，区块重载后仍可恢复
-      if (this.game.redstone) this.game.redstone.onBlockChange(x, y, z);
+      if (this.game.redstone) this.game.redstone.onBlockChange(x, y, z, true);
     } finally {
       this._applyingRemote = false; // 即使方块/红石回调抛错也恢复防回环状态
     }

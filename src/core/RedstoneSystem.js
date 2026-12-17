@@ -44,7 +44,8 @@ export class RedstoneSystem {
       const k = this.key(x, y, z);
       const current = this.poweredBlocks.get(k) || false;
       const next = !current;
-      this.poweredBlocks.set(k, next);
+      if (next) this.poweredBlocks.set(k, true);
+      else this.poweredBlocks.delete(k);
       this.scheduleUpdate(x, y, z);
       if (this.onStateChange) this.onStateChange(x, y, z, next);
       return true;
@@ -73,7 +74,7 @@ export class RedstoneSystem {
         this.buttonTimers.set(k, 1.0);
       }
     } else {
-      this.poweredBlocks.set(k, false);
+      this.poweredBlocks.delete(k);
       this.buttonTimers.delete(k);
     }
     this.scheduleUpdate(x, y, z);
@@ -129,7 +130,7 @@ export class RedstoneSystem {
       const newTime = time - dt;
       if (newTime <= 0) {
         this.buttonTimers.delete(k);
-        this.poweredBlocks.set(k, false);
+        this.poweredBlocks.delete(k);
         const { x, y, z } = parsePosKey(k);
         this.scheduleUpdate(x, y, z);
         if (this.onStateChange) this.onStateChange(x, y, z, false); // 按钮自动关闭也要广播
@@ -146,16 +147,19 @@ export class RedstoneSystem {
     
     for (const [k, [x, y, z]] of toProcess) {
       const bid = this.world.getBlock(x, y, z);
-      if (bid === 0) continue;
+      if (bid === 0) { this.poweredBlocks.delete(k); this.buttonTimers.delete(k); continue; }
       const def = BlockRegistry.getById(bid);
-      if (!def) continue;
+      if (!def) { this.poweredBlocks.delete(k); this.buttonTimers.delete(k); continue; }
       
-      if (def.name === REDSTONE_WIRE) {
+      if (def.name === LEVER || def.name === STONE_BUTTON || def.name === OAK_BUTTON) {
+        // 源方块状态由交互/按钮计时器维护；更新传播不重算、也不清理
+      } else if (def.name === REDSTONE_WIRE) {
         const power = this.getPower(x, y, z);
         const wasPowered = this.poweredBlocks.get(k) || false;
         const isPowered = power > 0;
         if (wasPowered !== isPowered) {
-          this.poweredBlocks.set(k, isPowered);
+          if (isPowered) this.poweredBlocks.set(k, true);
+          else this.poweredBlocks.delete(k);
           this.scheduleUpdate(x, y, z);
         }
       } else if (def.baseBlock === REDSTONE_LAMP) {
@@ -164,7 +168,8 @@ export class RedstoneSystem {
         const wasPowered = this.poweredBlocks.get(k) || false;
         const isPowered = power > 0;
         if (wasPowered !== isPowered) {
-          this.poweredBlocks.set(k, isPowered);
+          if (isPowered) this.poweredBlocks.set(k, true);
+          else this.poweredBlocks.delete(k);
           this.setLampLit(x, y, z, isPowered);
           this.scheduleUpdate(x, y, z);
         }
@@ -173,7 +178,8 @@ export class RedstoneSystem {
         const wasPowered = this.poweredBlocks.get(k) || false;
         const isPowered = power > 0;
         if (wasPowered !== isPowered) {
-          this.poweredBlocks.set(k, isPowered);
+          if (isPowered) this.poweredBlocks.set(k, true);
+          else this.poweredBlocks.delete(k);
           if (isPowered) {
             this.activatePiston(x, y, z, def.name === STICKY_PISTON);
           } else {
@@ -181,22 +187,47 @@ export class RedstoneSystem {
           }
         }
       } else if (def.name === TNT) {
+        this.poweredBlocks.delete(k); // TNT 充能状态不需要持久化
         const power = this.getPower(x, y, z);
         if (power > 0) {
           // B48：通电只"点燃"（交给 TntSystem 走 4s 引信），不再当帧爆炸
           if (this.onTntPowered) this.onTntPowered(x, y, z);
         }
-      } else if (def.part === 'door_lower' || def.part === 'door_upper' || def.part === 'trapdoor') {
-        // B27：门/活板门状态家族（状态 = ID 家族，任意半格/朝向/开合态都响应）
+      } else if (def.part === 'door_lower' || def.part === 'door_upper') {
+        // B27/Build 65 R6：整扇门只在「下半」记一份红石状态（旧版上下半各记一份会让
+        // 同一轮 BFS 门被切换两次，且断电分支旧代码不写方块导致门永不关闭）。
+        const yLower = def.part === 'door_upper' ? y - 1 : y;
+        const lowerKey = this.key(x, yLower, z);
+        const upperKey = this.key(x, yLower + 1, z);
+        if (k !== lowerKey) this.poweredBlocks.delete(k); // 清掉旧存档/旧逻辑的上半条目
+        const lowerDef = BlockRegistry.getById(this.world.getBlock(x, yLower, z));
+        if (!lowerDef || (lowerDef.part !== 'door_lower' && lowerDef.part !== 'door_upper')) {
+          this.poweredBlocks.delete(lowerKey);
+          continue;
+        }
+        // 红石源可能贴着任一半；两半取最大信号（原版语义：门任一半充能即开）
+        const power = Math.max(this.getPower(x, yLower, z), this.getPower(x, yLower + 1, z));
+        const isPowered = power > 0;
+        const wasPowered = this.poweredBlocks.get(lowerKey) || false;
+        if (wasPowered !== isPowered) {
+          if (isPowered) this.poweredBlocks.set(lowerKey, true);
+          else this.poweredBlocks.delete(lowerKey);
+          this.poweredBlocks.delete(upperKey); // 规范账本：门状态只存下半键
+          this.setDoorOpen(x, yLower, z, isPowered);
+        }
+      } else if (def.part === 'trapdoor') {
         const power = this.getPower(x, y, z);
         const wasPowered = this.poweredBlocks.get(k) || false;
         const isPowered = power > 0;
-        if (isPowered && !wasPowered) {
-          this.poweredBlocks.set(k, true);
-          this.toggleDoor(x, y, z);
-        } else if (!isPowered && wasPowered) {
-          this.poweredBlocks.set(k, false);
+        if (wasPowered !== isPowered) {
+          if (isPowered) this.poweredBlocks.set(k, true);
+          else this.poweredBlocks.delete(k);
+          this.setTrapdoorOpen(x, y, z, isPowered);
         }
+      } else {
+        // 非红石状态载体：清掉遗留条目（防止 poweredBlocks 只增不减并写进存档）
+        this.poweredBlocks.delete(k);
+        this.buttonTimers.delete(k);
       }
     }
   }
@@ -267,8 +298,22 @@ export class RedstoneSystem {
     const lid = doorId(def.baseBlock, 'lower', def.facing, open);
     const uid = doorId(def.baseBlock, 'upper', def.facing, open);
     if (!lid || !uid) return false;
+    if (this.world.getBlock(x, yLower, z) === lid && this.world.getBlock(x, yLower + 1, z) === uid) {
+      return true; // 已是目标态：不重复写方块（联机回执落地不会回环刷包）
+    }
     this.world.setBlock(x, yLower, z, lid);
     this.world.setBlock(x, yLower + 1, z, uid);
+    return true;
+  }
+
+  // 活板门设置到目标开合态（红石强制开/关；与玩家右键的 toggleDoor 区分）
+  setTrapdoorOpen(x, y, z, open) {
+    const def = BlockRegistry.getById(this.world.getBlock(x, y, z));
+    if (!def || def.part !== 'trapdoor') return false;
+    if (!!def.open === !!open) return true;
+    const nid = trapdoorId(def.facing, !!open);
+    if (!nid) return false;
+    this.world.setBlock(x, y, z, nid);
     return true;
   }
 
@@ -277,13 +322,65 @@ export class RedstoneSystem {
     return this.poweredBlocks.get(this.key(x, y, z)) || false;
   }
 
-  // 方块被放置或破坏时调用
-  onBlockChange(x, y, z) {
+  // 方块被放置或破坏时调用；remote=true 来自联机回执（保留同一红石载体上的充能态，
+  // 避免远端红石状态落地被当成新放置而重复触发；本地放置/破坏则一律清掉旧状态）。
+  onBlockChange(x, y, z, remote = false) {
+    const k = this.key(x, y, z);
+    const def = BlockRegistry.getById(this.world.getBlock(x, y, z));
+    const isSource = !!def && (def.name === LEVER || def.name === STONE_BUTTON || def.name === OAK_BUTTON);
+    if (!remote) {
+      this.poweredBlocks.delete(k);
+      this.buttonTimers.delete(k);
+      if (def && (def.part === 'door_lower' || def.part === 'door_upper')) {
+        const yLower = def.part === 'door_upper' ? y - 1 : y;
+        this.poweredBlocks.delete(this.key(x, yLower, z));
+      }
+    } else if (!def || !this._storesPowerState(def) || isSource || def.part === 'door_upper') {
+      // 远端回执：空气/非状态载体或新放置的源方块清状态；门只保留规范的下半键
+      this.poweredBlocks.delete(k);
+      this.buttonTimers.delete(k);
+    }
     this.scheduleUpdate(x, y, z);
+  }
+
+  // 该方块是否需要把红石充能状态记入 poweredBlocks（保存/清理判定共用）
+  _storesPowerState(def) {
+    if (!def) return false;
+    return def.name === LEVER || def.name === STONE_BUTTON || def.name === OAK_BUTTON ||
+      def.name === REDSTONE_WIRE || def.baseBlock === REDSTONE_LAMP ||
+      def.name === PISTON || def.name === STICKY_PISTON ||
+      def.part === 'door_lower' || def.part === 'trapdoor';
+  }
+
+  // 存档前清理已加载区块里不再承载红石状态的遗留条目（未加载区块保持原状，避免误删）
+  pruneStaleState() {
+    const world = this.world;
+    if (!world || typeof world.getChunk !== 'function') return;
+    const loaded = (k) => {
+      const { x, z } = parsePosKey(k);
+      return !!world.getChunk(Math.floor(x / 16), Math.floor(z / 16));
+    };
+    for (const k of [...this.poweredBlocks.keys()]) {
+      if (!loaded(k)) continue;
+      const { x, y, z } = parsePosKey(k);
+      if (!this._storesPowerState(BlockRegistry.getById(world.getBlock(x, y, z)))) {
+        this.poweredBlocks.delete(k);
+      }
+    }
+    for (const k of [...this.buttonTimers.keys()]) {
+      if (!loaded(k)) continue;
+      const { x, y, z } = parsePosKey(k);
+      const def = BlockRegistry.getById(world.getBlock(x, y, z));
+      if (!def || (def.name !== STONE_BUTTON && def.name !== OAK_BUTTON)) {
+        this.buttonTimers.delete(k);
+        this.poweredBlocks.delete(k);
+      }
+    }
   }
 
   // 序列化状态（用于存档）
   serialize() {
+    this.pruneStaleState();
     return {
       powered: Object.fromEntries(this.poweredBlocks),
       timers: Object.fromEntries(this.buttonTimers)
@@ -292,11 +389,17 @@ export class RedstoneSystem {
 
   deserialize(data) {
     if (!data) return;
-    if (data.powered) {
-      this.poweredBlocks = new Map(Object.entries(data.powered));
+    if (data.powered && typeof data.powered === 'object' && !Array.isArray(data.powered)) {
+      const next = new Map();
+      for (const [k, v] of Object.entries(data.powered)) if (v === true) next.set(k, true);
+      this.poweredBlocks = next;
     }
-    if (data.timers) {
-      this.buttonTimers = new Map(Object.entries(data.timers));
+    if (data.timers && typeof data.timers === 'object' && !Array.isArray(data.timers)) {
+      const next = new Map();
+      for (const [k, v] of Object.entries(data.timers)) {
+        if (typeof v === 'number' && Number.isFinite(v) && v > 0) next.set(k, v);
+      }
+      this.buttonTimers = next;
     }
   }
 }

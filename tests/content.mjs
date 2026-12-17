@@ -1405,4 +1405,110 @@ function sampleSave(extra = {}) {
 ok(Number.isInteger(BUILD) && BUILD >= 43, `BUILD ≥ 43（当前 ${BUILD}）`);
 });
 
+// ── 红石断电关门与状态账本（Build 65 R6）────────────────────────────────
+await isolated(async () => {
+  const { World } = await import('../src/core/World.js');
+  const { BlockRegistry } = await import('../src/core/BlockRegistry.js');
+  await import('../src/blocks/BlockDefs.js');
+  const { RedstoneSystem } = await import('../src/core/RedstoneSystem.js');
+  const { doorId, trapdoorId } = await import('../src/core/blockShape.js');
+  const { posKey } = await import('../src/core/posKey.js');
+  const { ok } = await import('./harness.mjs');
+
+  const stone = BlockRegistry.getId('stone');
+  const lever = BlockRegistry.getId('lever');
+  const wire = BlockRegistry.getId('redstone_wire');
+  const flatWorld = (seed) => {
+    const w = new World(seed);
+    w.ensureChunk(0, 0);
+    for (let x = 0; x < 16; x++) for (let z = 0; z < 16; z++) w.setBlock(x, 64, z, stone, false);
+    return w;
+  };
+  const world = flatWorld(20261217);
+  const rs = new RedstoneSystem(world);
+  const settle = (system) => { for (let i = 0; i < 8; i++) system.update(0.05); };
+  const openAt = (w, x, y, z) => !!BlockRegistry.getById(w.getBlock(x, y, z))?.open;
+
+  // ① 门：通电开整扇、断电关整扇；状态只记下半键
+  world.setBlock(1, 65, 2, lever, false);
+  world.setBlock(2, 65, 2, doorId('oak_door', 'lower', 'n', false), false);
+  world.setBlock(2, 66, 2, doorId('oak_door', 'upper', 'n', false), false);
+  ok(rs.onBlockInteract(1, 65, 2, lever) === true, '红石门：拉杆可打开');
+  settle(rs);
+  ok(openAt(world, 2, 65, 2) && openAt(world, 2, 66, 2), '红石通电：整扇门切到开态');
+  ok(rs.poweredBlocks.get(posKey(2, 65, 2)) === true &&
+    !rs.poweredBlocks.has(posKey(2, 66, 2)), '门充能只记下半键（上半不再各记一份）');
+  ok(rs.poweredBlocks.get(posKey(1, 65, 2)) === true, '拉杆自身状态保留');
+  ok(rs.onBlockInteract(1, 65, 2, lever) === true, '红石门：拉杆可关闭');
+  settle(rs);
+  ok(!openAt(world, 2, 65, 2) && !openAt(world, 2, 66, 2),
+    '红石断电：整扇门回到关态（断电不再只删状态不切门）');
+  ok(!rs.poweredBlocks.has(posKey(2, 65, 2)) && !rs.poweredBlocks.has(posKey(1, 65, 2)),
+    '断电后门的充能状态与拉杆状态被删除');
+
+  // ② 上半邻接电源：任一半充能即可开/关（两半取最大信号）
+  world.setBlock(1, 66, 4, lever, false);
+  world.setBlock(2, 65, 4, doorId('oak_door', 'lower', 'n', false), false);
+  world.setBlock(2, 66, 4, doorId('oak_door', 'upper', 'n', false), false);
+  rs.onBlockInteract(1, 66, 4, lever);
+  settle(rs);
+  ok(openAt(world, 2, 65, 4) && openAt(world, 2, 66, 4), '仅上半邻接拉杆：门仍能打开');
+  rs.onBlockInteract(1, 66, 4, lever);
+  settle(rs);
+  ok(!openAt(world, 2, 65, 4) && !openAt(world, 2, 66, 4), '仅上半邻接拉杆断电：门能关闭');
+
+  // ③ 活板门：通电开、断电关
+  world.setBlock(5, 65, 2, lever, false);
+  world.setBlock(6, 65, 2, trapdoorId('s', false), false);
+  rs.onBlockInteract(5, 65, 2, lever);
+  settle(rs);
+  ok(openAt(world, 6, 65, 2) === true, '红石通电：活板门打开');
+  rs.onBlockInteract(5, 65, 2, lever);
+  settle(rs);
+  ok(openAt(world, 6, 65, 2) === false, '红石断电：活板门关闭');
+  ok(!rs.poweredBlocks.has(posKey(6, 65, 2)), '活板门断电后状态条目删除');
+
+  // ④ 方块消失/换成非状态载体：遗留状态清理；serialize 前清已加载区块的僵尸条目
+  world.setBlock(9, 65, 2, lever, false);
+  world.setBlock(10, 65, 2, wire, false);
+  rs.onBlockInteract(9, 65, 2, lever);
+  settle(rs);
+  ok(rs.poweredBlocks.get(posKey(10, 65, 2)) === true, '红石线充能状态入账');
+  world.setBlock(10, 65, 2, 0, false);
+  rs.onBlockChange(10, 65, 2);
+  settle(rs);
+  ok(!rs.poweredBlocks.has(posKey(10, 65, 2)), '红石线被挖掉后状态条目清理');
+  rs.poweredBlocks.set(posKey(7, 65, 2), true); // 人工造一条僵尸状态（该格是空气）
+  const snap = rs.serialize();
+  ok(!snap.powered[posKey(7, 65, 2)], 'serialize 清理已加载区块里非状态载体的僵尸条目');
+  ok(snap.powered[posKey(9, 65, 2)] === true, '在册拉杆状态仍被序列化');
+
+  // ⑤ 反序列化只收 true/合法计时器；载入后的门断电仍能关闭
+  const rs2 = new RedstoneSystem(world);
+  rs2.deserialize({ powered: { [posKey(2, 65, 2)]: false, [posKey(1, 65, 2)]: true, bad: 1 },
+    timers: { [posKey(1, 65, 2)]: -1, bad: 'oops' } });
+  ok(!rs2.poweredBlocks.has(posKey(2, 65, 2)) && rs2.poweredBlocks.get(posKey(1, 65, 2)) === true &&
+    rs2.buttonTimers.size === 0, 'deserialize 过滤 false/非布尔与非正数计时器');
+
+  const world2 = flatWorld(20261218);
+  const rsA = new RedstoneSystem(world2);
+  world2.setBlock(1, 65, 2, lever, false);
+  world2.setBlock(2, 65, 2, doorId('oak_door', 'lower', 'n', false), false);
+  world2.setBlock(2, 66, 2, doorId('oak_door', 'upper', 'n', false), false);
+  rsA.onBlockInteract(1, 65, 2, lever);
+  settle(rsA);
+  const saved = rsA.serialize();
+  ok(saved.powered[posKey(1, 65, 2)] === true && saved.powered[posKey(2, 65, 2)] === true &&
+    saved.powered[posKey(2, 66, 2)] === undefined &&
+    Object.values(saved.powered).every((v) => v === true),
+    '通电存档只序列化 true 状态（门只保留下半键、无 false 条目）');
+  const rsB = new RedstoneSystem(world2);
+  rsB.deserialize(saved);
+  ok(rsB.poweredBlocks.get(posKey(2, 65, 2)) === true && openAt(world2, 2, 65, 2) && openAt(world2, 2, 66, 2),
+    '载入后门仍为开态且充能状态恢复');
+  rsB.onBlockInteract(1, 65, 2, lever);
+  settle(rsB);
+  ok(!openAt(world2, 2, 65, 2) && !openAt(world2, 2, 66, 2), '载入存档的门断电仍能关闭');
+});
+
 finish('content');

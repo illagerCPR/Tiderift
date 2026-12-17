@@ -2055,6 +2055,27 @@ assert('H2 帧耗时：单帧峰值 < 400ms（含区块网格构建突发）', m
     'cell=' + q18Id + '/' + (q18Def && q18Def.name) + ' 剩=' + countOf('oak_trapdoor') + ' mouseRight=' + qg.controls.mouseRight);
   qg.controls.mouseRight = false;
 
+  // ── Q18b 形制放置失败不回落普通放置（Build 65 R6）──
+  // 门的上半格被占：旧实现 _tryPlaceShaped 返回 false 后继续走普通放置并扣物品。
+  qg.world.setBlock(P.x, P.y, P.z, 0);
+  qg.world.setBlock(P.x, P.y + 1, P.z, STONE);
+  setT('stone');
+  hold('oak_door', 1);
+  await stand();
+  qg.controls.mouseRight = true;
+  const q18bBad = await step(qg, 1);
+  const q18b = {
+    mouse: qg.controls.mouseRight, have: countOf('oak_door'),
+    lower: qg.world.getBlock(P.x, P.y, P.z), upper: qg.world.getBlock(P.x, P.y + 1, P.z),
+  };
+  qg.controls.mouseRight = false;
+  qg.world.setBlock(P.x, P.y + 1, P.z, 0);
+  setT(null);
+  assert('Q18b 形制放置失败不回落普通放置：门上半被占 → 不落门/不扣物品/不消费右键',
+    q18bBad.length === 0 && q18b.mouse === true && q18b.have === 1 &&
+    q18b.lower === 0 && q18b.upper === STONE,
+    JSON.stringify(q18b));
+
   // ── Q19 右键·满桶倒出（空桶舀水分支见 Q20：射线穿透流体，现不可达） ──
   setT('stone');
   hold('water_bucket', 1);

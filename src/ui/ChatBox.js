@@ -21,8 +21,7 @@ export class ChatBox {
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
       if (e.isComposing || e.keyCode === 229) return;
       if (e.code === 'KeyT' && this.game.networkMode && this.game.running && !e.repeat) {
-        e.preventDefault();
-        this.open();
+        if (this.open()) e.preventDefault();
       }
     };
     document.addEventListener('keydown', this._onKey);
@@ -58,8 +57,24 @@ export class ChatBox {
   }
 
   // T 键在 _bindKeys 中触发；打开时释放指针锁并暂停，关闭时恢复
+  // Build 65 R6：打开门控与暂停/死亡/容器界面一致，不能绕过这些界面直接开聊天；
+  // 记录打开前的 paused/controls 状态，close() 只恢复自己改动的那部分。
+  _canOpen() {
+    const g = this.game;
+    if (!g) return false;
+    if (g.paused) return false;
+    if (g.deathScreen && g.deathScreen.visible) return false;
+    if (g.pauseMenu && g.pauseMenu.visible) return false;
+    if (g.commandPanel && g.commandPanel.visible) return false;
+    if (g._anyInputBlockingUI && g._anyInputBlockingUI()) return false;
+    return true;
+  }
+
   open() {
-    if (this.input) return;
+    if (this.input) return false;
+    if (!this._canOpen()) return false;
+    this._wasPaused = !!this.game.paused;
+    this._wasControlsEnabled = !!(this.game.controls && this.game.controls.enabled);
     this.game.controls.enabled = false;
     if (document.pointerLockElement) document.exitPointerLock();
     this.game.paused = true;
@@ -75,22 +90,37 @@ export class ChatBox {
     this.input.focus();
     this.input.addEventListener('keydown', (e) => {
       if (e.code === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
         const v = this.input.value.trim();
         if (v && this.onSend) this.onSend(v);
         this.close();
       } else if (e.code === 'Escape') {
+        // ESC 只关聊天输入：阻止冒泡到 Game 的兜底 ESC（否则指针锁未恢复时会顺手打开暂停菜单）
+        e.preventDefault();
+        e.stopPropagation();
         this.close();
       }
     });
+    return true;
   }
 
   close() {
     if (!this.input) return;
-    this.input.remove();
+    const input = this.input;
     this.input = null;
-    this.game.paused = false;
-    this.game.controls.enabled = true;
-    if (this.game.running) this.game.controls.requestLock();
+    input.remove();
+    const g = this.game;
+    // 打开期间若别的模态界面已起来（暂停/死亡），不要用聊天前的旧状态把它们覆盖掉；
+    // 普通容器界面只保持 controls 关闭，paused 仍恢复为打开前的值。
+    const modal = !!(g.pauseMenu && g.pauseMenu.visible) ||
+      !!(g.deathScreen && g.deathScreen.visible);
+    const blockingUI = !!(g._anyInputBlockingUI && g._anyInputBlockingUI());
+    if (!modal) {
+      if (g.paused !== undefined) g.paused = this._wasPaused;
+      if (g.controls && !blockingUI) g.controls.enabled = this._wasControlsEnabled;
+    }
+    if (g.running && !g.paused && g.controls && g.controls.enabled) g.controls.requestLock();
   }
 
   toggle() { if (this.input) this.close(); else this.open(); }

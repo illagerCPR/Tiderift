@@ -55,11 +55,14 @@ export class Controls {
     const t = e.target;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
     if (e.isComposing || e.keyCode === 229) return;
+    // Build 65 R6：UI 打开（controls.enabled=false）期间不记录新按键——容器/背包界面里的
+    // WASD/Space 不得在界面关闭后变成残留输入；keyup 仍始终清理状态。
+    if (!this.enabled) return;
     this.keys[e.code] = true;
     // 自动重复（长按触发的 OS keydown 连发）：保持按键状态，但不得进入单击/双击触发逻辑
     //——否则长按空格期间 lastJumpTap 被连发刷新（间隔恒 <300ms），飞行状态被以键率翻转，
     // 释放时空格相位随机落在"关"上（表现为松开空格意外取消飞行）
-    if (!this.enabled || e.repeat) return;
+    if (e.repeat) return;
     if (e.code === 'Space' && !this.lookTarget) {
       const now = performance.now();
       // Build 19 K3：佩戴原初纹章的生存玩家同样可双击空格切换飞行（创造式飞行）
@@ -115,6 +118,7 @@ export class Controls {
 
   // 获取移动方向（基于朝向）；yaw 可显式传入（灵魂出窍用相机 yaw，身体朝向不参与）
   getMoveVector(yaw = this.player.yaw) {
+    if (!this.enabled) return { x: 0, z: 0 };
     let fx = 0, fz = 0;
     if (this.keys['KeyW']) fz -= 1;
     if (this.keys['KeyS']) fz += 1;
@@ -136,7 +140,7 @@ export class Controls {
     return { x: 0, z: 0 };
   }
 
-  isJumping() { return !!this.keys['Space']; }
-  isSneaking() { return !!this.keys['ShiftLeft'] || !!this.keys['ShiftRight']; }
-  isSprinting() { return !!this.keys['ControlLeft']; }
+  isJumping() { return !!this.enabled && !!this.keys['Space']; }
+  isSneaking() { return !!this.enabled && (!!this.keys['ShiftLeft'] || !!this.keys['ShiftRight']); }
+  isSprinting() { return !!this.enabled && !!this.keys['ControlLeft']; }
 }
