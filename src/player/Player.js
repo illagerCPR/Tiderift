@@ -83,6 +83,39 @@ export class Player {
 
   clearEffects() { this.effects.clear(); }
 
+  // 跨存档共享实例的每局状态复位（Game.start 在装入存档/新世界前调用）。
+  // 生命/饱食/经验/效果/冲量/视角/蹲伏等都回到初始值，随后由 loadData 与 setMode 覆写
+  // （Build 65 R1：修复死亡后回标题再开生存档 0 血开局等跨存档泄漏）。
+  resetForWorld() {
+    this.velocity.set(0, 0, 0);
+    this.knockback.set(0, 0, 0);
+    this.yaw = 0;
+    this.pitch = 0;
+    this.onGround = false;
+    this.flying = false;
+    this.gliding = false;
+    this.sneaking = false;
+    this.eyeHeight = PLAYER_EYE_HEIGHT;
+    this.height = PLAYER_HEIGHT;
+    this.health = this.maxHealth;
+    this.food = this.maxFood;
+    this.saturation = 5;
+    this.exhaustion = 0;
+    this.xp = 0;
+    this.xpLevel = 0;
+    this.armor = 0;
+    this.inWater = false;
+    this.onFire = 0;
+    this.airTicks = 300;
+    this.drownTimer = 1;
+    this.invulnerable = 0;
+    this.echo = 0;
+    this.slowFall = 0;
+    this.slowFallVy = 0;
+    this.effects.clear();
+    this.viewMode = 0;
+  }
+
   // 凋零 II 附加（Idea-2D-②）：2 级效果，扣血节拍在 Game 统一走（每秒 1 血）
   applyWither(seconds = 10) {
     this.applyEffect('wither', 2, seconds);

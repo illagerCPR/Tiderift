@@ -546,13 +546,10 @@ export class Game {
     // 耕种：作物登记表钩子（setBlock 全路径收口：种/长/收/破坏/远端同步）+ 生长计时复位
     this.world.onCropBlockChange = (x, y, z, oldId, newId) => this._trackCrop(x, y, z, oldId, newId);
     this._cropTimer = 0;
-    // 重置跨存档共享的玩家运行时状态（避免上一存档的 invulnerable / 状态效果残留）
-    this.player.invulnerable = 0;
-    this.player.clearEffects();
-    this.player.viewMode = 0; // Build 20 ⑤：视角回落第一人称（Player 跨存档共享）
-    // B62：蹲伏状态跨存档复位（Player 是共享实例；眼高/碰撞高度跟着回落站立）
-    this.player.setSneaking(false);
-    this.player.eyeHeight = PLAYER_EYE_HEIGHT;
+    // 重置跨存档共享的玩家运行时状态（Build 65 R1：Player 是跨存档共享实例，新世界/读档/换维
+    // 统一从干净状态起步，避免死亡/上一局的生命、饱食、经验、效果、冲量、视角等泄漏进新存档；
+    // 读档字段与位置在下方按 loadData 覆写）
+    this.player.resetForWorld();
     this.playerModel.update(0, this.player, false, false); // 第三人称模型同步隐藏
     // 受击红屏：所有调用 player.hurt(amount, ..., true) 的源都触发
     this.player.onHurt = (amount, source) => {
@@ -662,10 +659,11 @@ export class Game {
       if (!isCurrentStart()) return;
     }
 
-    // 玩家位置
-    if (loadData && loadData.player && !loadData.dimensionSpawn) {
+    // 玩家位置与状态：读档/换维按 player 字段恢复，坐标仅在非维度出生点时采用
+    if (loadData && loadData.player) {
       const p = loadData.player;
-      this.player.position.set(p.x, p.y, p.z);
+      if (!loadData.dimensionSpawn) this.player.position.set(p.x, p.y, p.z);
+      else this.player.position.set(spawn.x, spawn.y, spawn.z);
       this.player.yaw = p.yaw || 0;
       this.player.pitch = p.pitch || 0;
       this.player.health = p.health ?? 20;
@@ -1149,22 +1147,26 @@ export class Game {
 
   loop = (token = this._loopToken) => {
     if (!this.running || token !== this._loopToken) return;
-    const now = performance.now();
-    const dt = Math.min(0.05, (now - this.lastTime) / 1000);
-    this.lastTime = now;
-    this.frame++;
-    this.renderer.resetStats(); // B49：帧首清零渲染统计（多 pass 累计，调试屏读本帧总量）
-    if (!this.paused) this.update(dt);
-    else {
-      if (this._bowCharging) this._cancelBowCharge(); // 暂停/死亡：蓄力作废（防恢复后误射）
-      if (this.magic) this.magic.cancelCharge();      // B54 R2：法术蓄力同理
+    try {
+      const now = performance.now();
+      const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+      this.lastTime = now;
+      this.frame++;
+      this.renderer.resetStats(); // B49：帧首清零渲染统计（多 pass 累计，调试屏读本帧总量）
+      if (!this.paused) this.update(dt);
+      else {
+        if (this._bowCharging) this._cancelBowCharge(); // 暂停/死亡：蓄力作废（防恢复后误射）
+        if (this.magic) this.magic.cancelCharge();      // B54 R2：法术蓄力同理
+      }
+      // B58：解锁横幅按真实时间播完（暂停时也继续，避免解锁提示卡在半截）
+      if (this.noticeBanner) this.noticeBanner.update(dt);
+      this.renderer.render(this.world);
+      // B49：F3 调试屏在 render 之后刷新——渲染统计取的是刚刚这一帧的累计值
+      if (this.debugScreen && this.debugScreen.visible) this.debugScreen.update(this, now);
+    } finally {
+      // 一帧抛错也必须续链 rAF，否则 update/render 任一次异常都会永久冻结整局（Build 65 R1）
+      if (this.running && token === this._loopToken) requestAnimationFrame(() => this.loop(token));
     }
-    // B58：解锁横幅按真实时间播完（暂停时也继续，避免解锁提示卡在半截）
-    if (this.noticeBanner) this.noticeBanner.update(dt);
-    this.renderer.render(this.world);
-    // B49：F3 调试屏在 render 之后刷新——渲染统计取的是刚刚这一帧的累计值
-    if (this.debugScreen && this.debugScreen.visible) this.debugScreen.update(this, now);
-    requestAnimationFrame(() => this.loop(token));
   };
 
   // Build 62：蹲伏维护（类原版口径）

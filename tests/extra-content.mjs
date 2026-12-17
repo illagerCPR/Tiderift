@@ -5131,4 +5131,34 @@ const MAGIC = normalizeExtraContent({ schema: 1, industry: false, magic: true })
 }
 });
 
+// ── R1 同维工业账本保留（Build 65 审查修复）──────────────────────────────
+await isolated(async () => {
+  const { World } = await import('../src/core/World.js');
+  const { BlockRegistry } = await import('../src/core/BlockRegistry.js');
+  await import('../src/blocks/BlockDefs.js');
+  const { Game } = await import('../src/player/Game.js');
+  const { ok } = await import('./harness.mjs');
+  const boilerId = BlockRegistry.getId('tide_boiler');
+  const key = '1,64,2';
+  const makeState = () => ({ kind: 'boiler', fuel: { name: 'coal', count: 3, data: null },
+    water: null, output: null, burnTime: 0, burnMax: 0 });
+  const world = new World(20261217, 'overworld', { extraContent: { industry: true, magic: false } });
+  world.loadDimensionBuckets({ overworld: { [key]: boilerId } }, {}, null, { overworld: { [key]: makeState() } });
+  ok(world.industry.get(key)?.kind === 'boiler' && world.industry.get(key)?.fuel?.count === 3,
+    '同维复载：工业状态先正常装入');
+  const fakeGame = Object.assign(Object.create(Game.prototype), { running: true, world, _dimSwitchJob: null });
+  const applied = await Game.prototype.applyDimensionWorld.call(fakeGame, 'overworld',
+    [{ x: 1, y: 64, z: 2, id: boilerId }], []);
+  ok(applied === true, '同维账本收敛走通（applyDimensionWorld 直接落到 loadDimensionBuckets）');
+  ok(world.industry.get(key)?.kind === 'boiler' && world.industry.get(key)?.fuel?.count === 3,
+    '同维收敛漏传 industryObj 时保留既有工业机器状态（不再清空全部维度）');
+  ok(world.industryBlocks.get(key) === 'boiler',
+    '同维收敛后工业方块索引仍从方块账本重建');
+  world.loadDimensionBuckets({ overworld: { [key]: boilerId } }, {}, null,
+    { overworld: { [key]: { ...makeState(), fuel: { name: 'coal', count: 1, data: null } } } });
+  ok(world.industry.get(key)?.fuel?.count === 1, '显式传入工业快照时按快照重建');
+  world.loadDimensionBuckets({ overworld: { [key]: boilerId } }, {}, null, {});
+  ok(world.industry.size === 0, '显式传入空工业快照时清空（旧存档语义不变）');
+});
+
 finish('extra-content');

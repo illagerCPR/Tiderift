@@ -3061,5 +3061,89 @@ assert('B32-8 重复清理只释放 builder 材质和世界图集一次，水纹
   resourceMaterialDisposals === 3 && resourceAtlasDisposals === 1 && sharedWaterDisposals === 0 &&
   cachedWater === sharedWater && bedGame.chunkBuilder === null && bedGame.atlasTexture === null,
   `materials=${resourceMaterialDisposals} atlas=${resourceAtlasDisposals} water=${sharedWaterDisposals}`);
+
+// ── R1 loop 异常续链（Build 65 审查修复）─────────────────────────────────
+{
+  const loopGame = track((await createGame()).g);
+  const renderer = loopGame.renderer;
+  const hadOwnRender = Object.prototype.hasOwnProperty.call(renderer, 'render');
+  const origRender = renderer.render;
+  const hadOwnReset = Object.prototype.hasOwnProperty.call(renderer, 'resetStats');
+  const origReset = renderer.resetStats;
+  let renders = 0;
+  renderer.resetStats = () => {};
+  renderer.render = () => { renders++; throw new Error('R1 loop boom'); };
+  const scheduled = [];
+  const origRAF = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (cb) => { scheduled.push(cb); return scheduled.length; };
+  loopGame.running = true;
+  loopGame._loopToken = 77;
+  loopGame.lastTime = performance.now();
+  loopGame.paused = true;
+  let caught = null;
+  try { loopGame.loop(); } catch (e) { caught = e; }
+  assert('R1-1 loop 单帧异常仍续链 rAF（不会永久冻结整局）',
+    !!caught && caught.message === 'R1 loop boom' && renders === 1 && scheduled.length === 1,
+    `caught=${caught && caught.message} renders=${renders} scheduled=${scheduled.length}`);
+  renderer.render = () => { renders++; };
+  if (scheduled[0]) scheduled[0]();
+  assert('R1-2 续链回调可继续驱动下一帧',
+    renders === 2 && scheduled.length === 2,
+    `renders=${renders} scheduled=${scheduled.length}`);
+  globalThis.requestAnimationFrame = origRAF;
+  loopGame.running = false;
+  if (hadOwnRender) renderer.render = origRender; else delete renderer.render;
+  if (hadOwnReset) renderer.resetStats = origReset; else delete renderer.resetStats;
+  shutdown(loopGame);
+}
+
+// ── R1 新世界 Player 状态复位（Build 65 审查修复）─────────────────────────
+{
+  const resetGame = track((await createGame()).g);
+  await resetGame.start('survival', SEED, null, 1, false);
+  const p = resetGame.player;
+  p.health = 0; p.food = 0; p.saturation = 0; p.exhaustion = 9;
+  p.xp = 12; p.xpLevel = 3; p.armor = 17;
+  p.onFire = 2; p.airTicks = 0; p.drownTimer = 0.2;
+  p.echo = 5; p.velocity.set(3, 4, 5); p.knockback.set(1, 2, 3);
+  p.yaw = 1.1; p.pitch = -0.4;
+  p.applyEffect('speed', 2, 30);
+  p.setSneaking(true); p.eyeHeight = 1.27;
+  p.inWater = true; p.viewMode = 2; p.gliding = true;
+  p.invulnerable = 0.4; p.slowFall = 3; p.slowFallVy = 2;
+  await resetGame.start('survival', SEED, null, 1, false);
+  const q = resetGame.player;
+  // start() 末尾会同步跑一帧 loop：体力消耗/重力速度可能有极小漂移，这里只钉“已复位”的语义
+  const resetOk = q.health === 20 && q.food === 20 && q.saturation === 5 && q.exhaustion < 0.01 &&
+    q.xp === 0 && q.xpLevel === 0 && q.armor === 0 && q.onFire === 0 && q.airTicks === 300 &&
+    q.drownTimer === 1 && q.echo === 0 && q.velocity.x === 0 && q.velocity.z === 0 &&
+    Math.abs(q.velocity.y) < 0.05 && q.knockback.length() === 0 &&
+    q.yaw === 0 && q.pitch === 0 && q.effects.size === 0 && q.sneaking === false &&
+    q.eyeHeight === 1.62 && q.height === 1.8 && q.inWater === false && q.viewMode === 0 &&
+    q.gliding === false && q.invulnerable === 0 && q.slowFall === 0 && q.slowFallVy === 0 &&
+    q.flying === false;
+  assert('R1-3 新世界 start 重置全部共享 Player 运行时状态（死亡后不再 0 血开局）',
+    resetOk && resetGame.running === true,
+    JSON.stringify({ health: q.health, food: q.food, xp: q.xp, armor: q.armor, effects: q.effects.size,
+      sneak: q.sneaking, eye: q.eyeHeight, height: q.height, view: q.viewMode, echo: q.echo,
+      vel: q.velocity.toArray(), ex: q.exhaustion, kb: q.knockback.length(), yaw: q.yaw, pitch: q.pitch,
+      gliding: q.gliding, inv: q.invulnerable, flying: q.flying, running: resetGame.running }));
+  await resetGame.start('survival', SEED, {
+    version: 2, seed: SEED, gamemode: 'survival', dimension: 'overworld', dimensionSpawn: true,
+    cheatsEnabled: false,
+    player: { yaw: 0.6, pitch: -0.2, health: 7, food: 4, saturation: 2, exhaustion: 1.5,
+      xp: 3, xpLevel: 1, onFire: 0, airTicks: 300, echo: 2 },
+  }, 1, false);
+  const r = resetGame.player;
+  const spawn = resetGame.world ? resetGame.world.getSpawnPoint() : { x: NaN };
+  assert('R1-4 dimensionSpawn 读档仍恢复 player 字段且落到维度出生点',
+    resetGame.running === true && r.health === 7 && r.food === 4 && r.saturation === 2 &&
+    Math.abs(r.exhaustion - 1.5) < 0.01 && r.xp === 3 && r.xpLevel === 1 && r.echo === 2 &&
+    Math.abs(r.yaw - 0.6) < 1e-9 && Math.abs(r.pitch + 0.2) < 1e-9 &&
+    r.position.x === spawn.x,
+    JSON.stringify({ health: r.health, food: r.food, saturation: r.saturation, ex: r.exhaustion, xp: r.xp, echo: r.echo, yaw: r.yaw,
+      pitch: r.pitch, x: r.position.x, spawn: spawn.x, running: resetGame.running }));
+  shutdown(resetGame);
+}
 for (const x of games) shutdown(x);
 finish('game-behavior');

@@ -100,17 +100,20 @@ export class World {
         this.dimensionFurnaces.set(dim, m);
       }
     }
-    // B51 R3：工业机器状态（旧档/旧快照无字段 → 空表，天然兼容）
-    this.dimensionIndustry.clear();
-    for (const [dim, entries] of Object.entries(industryObj || {})) {
-      if (!entries || typeof entries !== 'object' || Array.isArray(entries)) continue;
-      const m = new Map();
-      for (const [k, raw] of Object.entries(entries)) {
-        const kind = raw && typeof raw === 'object' ? raw.kind : null;
-        const st = sanitizeMachineState(kind, raw);
-        if (st) m.set(k, st);
+    // B51 R3：工业机器状态（旧档/旧快照无字段 → 保留既有账本，天然兼容）。
+    // 同维账本收敛等调用方可能只传方块/容器——无条件 clear 会清空所有维度机器状态（Build 65 R1）
+    if (industryObj) {
+      this.dimensionIndustry.clear();
+      for (const [dim, entries] of Object.entries(industryObj)) {
+        if (!entries || typeof entries !== 'object' || Array.isArray(entries)) continue;
+        const m = new Map();
+        for (const [k, raw] of Object.entries(entries)) {
+          const kind = raw && typeof raw === 'object' ? raw.kind : null;
+          const st = sanitizeMachineState(kind, raw);
+          if (st) m.set(k, st);
+        }
+        this.dimensionIndustry.set(dim, m);
       }
-      this.dimensionIndustry.set(dim, m);
     }
     this.modifiedBlocks = this.dimBucket(this.dimensionBlocks, true);
     this.containers = this.dimBucket(this.dimensionContainers);
