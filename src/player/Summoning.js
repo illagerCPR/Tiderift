@@ -2,7 +2,7 @@
 //
 // Game 侧保留同名薄门面（_trySummonIronGolem / _trySummonWither），外部依赖面不变。
 // 凋灵的「头层由放置物决定」判定**刻意留在 Game 门面**：头颅是 B28 四朝向家族，判层必须
-// 按家族判 —— tests/build28-block-textures.mjs:266-269 把 isSkull 家族判定与判层那两行
+// 按家族判 —— tests/content.mjs:266-269 把 isSkull 家族判定与判层那两行
 // 字面钉在 Game.js 文本上，整段搬走即红（轮 8 路标 C 的 tests 绊线清单已列明）。
 //
 // 生命周期：**构造器共享型**——无 Three 资源 / 无 DOM / 无监听器，_disposeWorld 无收口义务。

@@ -32,7 +32,7 @@ const pinned = others.flatMap((p) => {
   const src = fs.readFileSync(p, 'utf8');
   return PIN_LITERALS.filter((pin) => src.includes(pin)).map((pin) => `${path.relative(HERE, p)}:${pin}`);
 });
-assert('元断言非空扫（tests/ 下确有多份套件被扫到）', others.length >= 30, String(others.length));
+assert('元断言非空扫（tests/ 下确有多份套件被扫到）', others.length >= 12, String(others.length));
 assert('tests/ 下无第二处字面量版本钉值（BUILD === / VERSION_LABEL ===）', pinned.length === 0, pinned.join(' '));
 
 // ④ 本套件必须挂在跑批入口上（未注册的套件等于不存在）

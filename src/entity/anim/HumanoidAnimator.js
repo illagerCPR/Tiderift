@@ -1,5 +1,5 @@
 // HumanoidAnimator.js -- 方块人程序化动作器（B44 第一轮）
-// 纯数学模块：不 import three、不碰 DOM，node 可直接单测（tests/build44-anim-humanoid.mjs）。
+// 纯数学模块：不 import three、不碰 DOM，node 可直接单测（tests/player-animation.mjs）。
 //
 // 设计要点（防回退）：
 //   1) 相位按"水平位移积分"推进（phase += speed * STRIDE_RATE * dt）——步幅与速度同源，不脚滑；

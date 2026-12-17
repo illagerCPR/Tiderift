@@ -21,7 +21,7 @@ const ROOM_ON = `ind-on-${STAMP}`;
 const ROOM_OFF = `ind-off-${STAMP}`;
 const BOTH = { schema: 1, ids: ['industry', 'magic'] };
 
-// 方块 id（与 BlockDefs 注册顺序一致，tests/industry-unit.mjs 有钉值断言）
+// 方块 id（与 BlockDefs 注册顺序一致，tests/extra-content.mjs 有钉值断言）
 const ID = { boiler: 224, shaft: 225, crusher: 226, cutter: 228, clutch: 229, air: 0 };
 const BX = 8, BY = 70, BZ = 8; // 测试用坐标（远离出生点即可）
 

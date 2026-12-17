@@ -1,11 +1,11 @@
-// gleaner_ring.js -- 拾遗者石环：末地高原小档证物（世界观批次 E2，worldview.md §6.3/§10.3）
+// gleaner_ring.js -- 拾遗者石环：末地高原小档证物（世界观批次 E2，docs/worldview.md §6）
 // 结构：中央末地砖圆台 + 界纹石碑（end_gleaner 拾遗章）+ 环立碎岛石柱（部分倾倒/缺席＝「碎」）
 //      + 两枚卫星碎岛（紫颂残株）+ 存物箱（拾遗者的收藏）。
 // 叙事：折跃门来历的证物——拾遗者把界壁间搬来的碎岛石块立成环，环心界碑刻着他们的行记；
 //      石环的残缺本身是叙事（拾遗的路上总有些东西再也拼不回去）。
 // 不变量：solve 纯函数（布局只由 (seed, cell 锚点) 决定）；place 用临时区块探测
 //（generateChunk 关装饰防递归——与末地城同款）；dims: ['end'] 仅末地参与；
-// 密度预案 §10.3：cell 14 / attempts 2 / chance 0.5 / salt 7268（与 end_city 6260 错开）。
+// 密度预案：cell 14 / attempts 2 / chance 0.5 / salt 7268（与 end_city 6260 错开）。
 import { blockId } from './StructureManager.js';
 import { Chunk, CHUNK_SIZE } from '../../core/Chunk.js';
 import { steleStack } from '../steles.js';
@@ -40,7 +40,7 @@ function placeRing(gen, ax, az) {
 }
 
 export const GLEANER_RING_DEF = {
-  cell: 14,          // 14 区块网格（224 格）——小档证物（§10.3 密度预案）
+  cell: 14,          // 14 区块网格（224 格）——小档证物（密度预案）
   attempts: 2,
   chance: 0.5,
   radius: 16,        // 覆盖柱环半径 8 与卫星碎岛（~15.8）

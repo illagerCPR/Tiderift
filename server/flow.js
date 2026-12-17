@@ -1,6 +1,6 @@
 // flow.js -- Build 36 F-1 漏斗搬运的服务端定义：方块 id 表 + 房间级常量
 // 数字 ID 由客户端 src/blocks/BlockDefs.js 的注册顺序决定（服务器只把它们当不透明数字存账本）。
-// 本表由 tests/hopper-unit.mjs 的钉值断言守住：任何在 BlockDefs 中部插入的方块都会让这里失配。
+// 本表由 tests/gameplay-systems.mjs 的钉值断言守住：任何在 BlockDefs 中部插入的方块都会让这里失配。
 // B53 R1：分拣漏斗（filter_hopper 家族 230~233）与普通漏斗共用同一张搬运索引与同一份节拍，
 // 差别只在容器最后一格是过滤槽（见 src/core/HopperFlow.js）。
 import { tickHopperFlow } from '../src/core/HopperFlow.js';

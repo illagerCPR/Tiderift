@@ -1,5 +1,5 @@
 // fpHandPose.js -- 第一人称手部姿态解算（B44 第一轮）
-// 纯数学模块（不 import three、不碰 DOM），node 可单测（tests/build44-anim-fp-hand.mjs）。
+// 纯数学模块（不 import three、不碰 DOM），node 可单测（tests/player-animation.mjs）。
 // FirstPersonHand 只负责把这里算出的位移/旋转写到相机子节点上。
 //
 // 状态：走路 bob / 挖掘与放置挥动 / 拉弓蓄力 / 跳跃与下落 / 落地缓冲 / 游泳 / 换手抬起 / 冲刺。

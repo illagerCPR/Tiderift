@@ -70,7 +70,7 @@ export function getDimension(id) {
   return Object.prototype.hasOwnProperty.call(DIMENSIONS, id) ? DIMENSIONS[id] : null;
 }
 
-// 天域复潮档案（批次 D）：复潮仪式后运行时覆盖/恢复 aether 档案（§5.4 不变量清单）。
+// 天域复潮档案（批次 D）：复潮仪式后运行时覆盖/恢复 aether 档案（不变量清单见 docs/agent-notes/world.md 的维度与永昼节）。
 // on=true  → 永昼解除：fixedColor 置 null（昼夜锚点生效）、polarDay 关（太阳正常升落）、
 //            skyLightLevel 置 null（体素光跟随真实昼夜）。
 // on=false → 恢复永昼（回滚路径：档案一键还原 = 回到未复潮行为）。

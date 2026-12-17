@@ -1,7 +1,7 @@
 # 贡献指南（CONTRIBUTING）
 
 感谢你愿意为 **Tiderift（裂潮）** 出力。本文写清楚「怎么改、怎么验、怎么提交、怎么发版」——
-其中**提交规范**是硬约束：Release note 由脚本按提交信息自动生成，写错标题就会在发布页上显示成乱码条目。
+其中**提交规范**是硬约束：Release note 由脚本按提交信息自动生成，写错标题就会在发布页上显示成乱码条目。**所有 commit message（type、scope、subject 与正文）一律使用英文。**
 
 - 面向玩家的玩法说明见 [`README.md`](README.md) / [`README_en-US.md`](README_en-US.md)。
 - 开发者环境、目录结构、架构概览与测试清单见 [`docs/development.md`](docs/development.md)。
@@ -64,6 +64,7 @@ npm install --prefix server ws # 联机服务器依赖
 - 新增纯 node 套件 = 新建 `tests/<名字>.mjs` + import `./harness.mjs` + 在 `server/run-all-tests.sh`
   的 `PURE_NODE_SUITES` 数组加一行；新增联机套件 = `server/test-<名字>.mjs` + 在脚本的 server 侧清单加一项。
 - 共享的环境模块（`tests/lib/*.mjs`）放子目录——`framework-guard` 单层扫描 `tests/` 顶层，放顶层会被当成套件。
+- `tests/` 顶层已按主题合并为 10 个领域套件（`worldgen`/`endgame`/`rendering`/`player-animation`/`player-world`/`content`/`gameplay-systems`/`extra-content`/`ui`/`net-tooling`）+ 6 个独立元/行为套件。新增断言优先追加到对应主题套件的 `// ── <case> ──` 分节；会改 `globalThis` 的段落要包在 `isolated()`（`tests/lib/isolate.mjs`）里，避免污染同文件后续段落。
 - **回归网优先于人工点检**：能断言的行为写成断言；视觉类改动至少留一条「旧写法必须变红」的负控或源码绊线。
 - 语言包改动必须让 `node tests/i18n-parity.mjs` 全绿（键集、占位符、动态键表三重校验）。
 
@@ -81,9 +82,10 @@ npm install --prefix server ws # 联机服务器依赖
 <type>(<scope>): <subject>
 ```
 
+- `type`、`scope`、`subject` 与正文**一律使用英文**。
 - `type` 必填、小写、来自下表；`scope` 可选（如 `feat(emote):`、`fix(render):`），多个用逗号分隔（`fix(ui,mobs):`）。
-- `subject` 用中文一句话说清「改了什么」，不加句号、不超过 50 字左右；需要展开的内容写在正文。
-- 破坏性变更在 `type` 后加 `!`（如 `feat(save)!:`），并在正文写一行 `BREAKING CHANGE: <说明>`。
+- `subject` 用英文一句话说清「改了什么」（祈使句、首字母小写、不加句号），不超过约 50 字符；需要展开的内容写在正文。
+- 破坏性变更在 `type` 后加 `!`（如 `feat(save)!:`），并在正文写一行英文 `BREAKING CHANGE: <explanation>`。
 - `type` 不在下表内的提交不会进 Release note 的正文分组（会落到「其他」），所以**不要自创 type**。
 
 | type | 用途 | Release note 分组 |
@@ -101,22 +103,22 @@ npm install --prefix server ws # 联机服务器依赖
 
 ### 5.2 正文
 
-- 一段式要点列表足够：每条一行、以 `① ② ③` 或 `- ` 开头都没有限制，脚本只读标题。
+- **正文同样使用英文**；一段式要点列表足够：每条一行、以 `- ` 或 `1. 2. 3.` 开头均可，脚本只读标题。
 - 涉及回归网、版本号、协议、存档的改动**必须写进正文**，方便发布时核对。
 - 一个逻辑改动一个提交；不要把「功能 + 升版本 + 文档」以外的无关改动混进来。
 
 ### 5.3 例子
 
 ```
-feat(emote): 表情动作系统（O 键窗口 / 六种预置 / 联机广播）
+feat(emote): add emote system (O-key window, six presets, LAN broadcast)
 
-① Emotes.js 定义六种预置姿态与包络权重；HumanoidAnimator 增加最上层接管通道。
-② O 键打开 EmoteScreen，点选后本地播放 + 冒泡提示 + 联机广播（纯新增消息，不升协议版本）。
-③ 回归：新增 tests/build63-emote.mjs；i18n 11 语言补齐 8 键。
+- Emotes.js defines six preset poses and weight envelopes; HumanoidAnimator gains a top-layer override channel.
+- O opens EmoteScreen; selection plays locally, shows a toast and broadcasts over LAN (new message only, no protocol bump).
+- Tests: add tests/player-animation.mjs; add 8 i18n keys across all 10 language packs.
 ```
 
 ```
-fix(render): B61 阴影只作用于受光面（修背光面横条纹 / 升 Build 61）
+fix(render): apply shadows only to front-lit faces (B61)
 ```
 
 ### 5.4 签名与身份
@@ -170,8 +172,7 @@ fix(render): B61 阴影只作用于受光面（修背光面横条纹 / 升 Build
 - **README 面向玩家**：玩法、开服、部署、操作、已知限制。开发者细节（目录结构、架构、测试清单）一律进
   `docs/`，不要塞进 README。
 - 中英文 README 成对维护：改一边就要改另一边（`README.md` ↔ `README_en-US.md`，顶部语言选项互相指向）。
-- 新子系统的「为什么这么做 / 别改回去的理由」写进 `docs/agent-notes/<主题>.md`，
-  批次级方案与已交付计划归档到 `docs/archives/`（只读留档，不再续写）。
+- 新子系统的「为什么这么做 / 别改回去的理由」写进 `docs/agent-notes/` 对应主题文件（主题划分见 `docs/development.md` 的文档索引，不要新建碎片文件）；批次级方案/审计/设计稿合并归档到 `docs/archives/`（只读留档，不再续写）。
 - **仓库内任何文字都不得包含本地环境信息**（内网地址、镜像仓库、runner、端口拓扑等）。
   这类内容只属于本机笔记，不属于开源仓库。
 - 文档里的命令、键位、数值（方块数、语言数、成就数）属于「会过时」的内容：

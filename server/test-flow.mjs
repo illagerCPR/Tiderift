@@ -44,7 +44,7 @@ const items = (defs) => new Array(27).fill(null).map((_, i) => defs[i] || null);
 const at = (m, x, y, z) => m.t === 'container_set' && m.x === x && m.y === y && m.z === z;
 const countOf = (m) => (m && Array.isArray(m.items) ? m.items.filter(Boolean).reduce((n, s) => n + s.count, 0) : -1);
 
-// 方块 id 取自同一份注册表（服务器表与注册表的一致性由 tests/hopper-unit.mjs 钉住）
+// 方块 id 取自同一份注册表（服务器表与注册表的一致性由 tests/gameplay-systems.mjs 钉住）
 const CHEST_ID = BlockRegistry.getByName('chest').id;
 const HOPPER_S_ID = [...HOPPER_FACING_BY_ID].find(([, f]) => f === 's')[0];
 

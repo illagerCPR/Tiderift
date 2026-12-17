@@ -1,6 +1,6 @@
 // furnace.js -- Build 36 F-2 熔炉账本的服务端定义：方块 id 表 + 房间级常量
 // 数字 ID 由客户端 src/blocks/BlockDefs.js 的注册顺序决定（服务器只把它们当不透明数字存账本）。
-// 本表由 tests/furnace-unit.mjs 的钉值断言守住：任何在 BlockDefs 中部插入的方块都会让这里失配。
+// 本表由 tests/gameplay-systems.mjs 的钉值断言守住：任何在 BlockDefs 中部插入的方块都会让这里失配。
 import { emptyFurnaceState, tickFurnaceState } from '../src/core/FurnaceTick.js';
 
 export { emptyFurnaceState, tickFurnaceState };

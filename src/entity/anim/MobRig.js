@@ -1,6 +1,6 @@
 // MobRig.js -- 怪物骨架：部件几何数据 + pivot 推导 + 体型判定（B44 第二轮）
 // 纯逻辑模块（不 import three、不碰 DOM；只依赖 MobTextures 的纯函数 mobSkinUV），
-// node 可直接单测（tests/build44-mob-rig.mjs）。
+// node 可直接单测（tests/player-animation.mjs）。
 //
 // 背景：B43 之前每种怪只有"所有 cuboid 烘焙成一个 BufferGeometry + 一个 Mesh"，走路整体平移，
 // 结构上不可能有动作。本模块把 MobTextures 的命名 parts 拆成"每部件一份几何 + 一个 pivot"，

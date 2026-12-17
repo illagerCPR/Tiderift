@@ -2671,7 +2671,7 @@ export class Game {
   // 枚举：轴向 x/z × 头排起点 [-3,3]（宽枚举无害，校验保证正确性）。
   _trySummonWither(x, y, z) {
     // 头层由放置物决定 + 形状派发**刻意留在门面**：头颅是 B28 四朝向家族，判层必须按家族判
-    //（tests/build28-block-textures.mjs:266-269 把这三行字面钉在 Game.js 上，整段搬走即红）。
+    //（tests/content.mjs:266-269 把这三行字面钉在 Game.js 上，整段搬走即红）。
     // 扫描与落地实现在 src/player/Summoning.js。
     if (!this.world || !this.mobManager) return false;
     const SAND = BlockRegistry.getId('soul_sand');

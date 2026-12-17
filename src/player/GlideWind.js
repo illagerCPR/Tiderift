@@ -2,7 +2,7 @@
 //
 // 含两簇：滑翔（展开门限 / 折叠收口 / 气动结算）与气流（气流柱判定、御风斗篷、风阵柱读写）。
 // 气动常量随域搬迁（原先就在 Game.js 顶部）；重力与下沉上限仍在 Physics.js——GLIDE_GRAVITY
-// 由那边导出、本模块 import。防回退条参见 docs/agent-notes/survival-items.md
+// 由那边导出、本模块 import。防回退条参见 docs/agent-notes/gameplay.md
 // 「气动参数（Game.js 顶部常量，实测锚点）」：CLIMB 混合/上旋模型已被升力模型替换，勿回退。
 //
 // Game 侧保留同名薄门面。_inUpdraft 仍存在 **Game 实例**上（computeUpdraftState() 只返回判定

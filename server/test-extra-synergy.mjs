@@ -22,7 +22,7 @@ const ROOM_MAG = `syn-mag-${STAMP}`;
 const ROOM_BOTH = `syn-both-${STAMP}`;
 const CAPS = { schema: 1, ids: ['industry', 'magic'] };
 
-// 方块 id（与 BlockDefs 注册顺序一致；tests/extra-synergy-unit.mjs 有钉值断言）
+// 方块 id（与 BlockDefs 注册顺序一致；tests/extra-content.mjs 有钉值断言）
 const ID = { air: 0, boiler: 224, shaft: 225, press: 239 };
 const BX = 24, BY = 70, BZ = 24; // 与其它套件错开的坐标
 

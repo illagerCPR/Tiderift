@@ -1,7 +1,7 @@
 // tests/game-behavior.mjs -- src/player/Game.js 的 node 级行为回归（轮 8 路标 B：F3 拆分回归网）
 //
 // 意义：F3 要拆 Game.js 上帝类，但此前 67 个套件里**没有任何一个真正跑过 Game 的运行时行为**
-//   （只有 ray-sphere.mjs 借原型调过两个方法，其余全是读源码做字符串断言）。
+//   （只有 player-world.mjs 借原型调过两个方法，其余全是读源码做字符串断言）。
 //   本套件把"拆分前必须保持不变"的现状行为钉成可执行断言。
 //
 // 覆盖面：
@@ -234,7 +234,7 @@ assert('G8 _miningActive 存在且为布尔（NetworkManager.js:656 直接读它
 assert('G9 _getBeaconPower 存在（BeaconScreen.js:60 直接调用）',
   typeof g._getBeaconPower === 'function', 'typeof=' + typeof g._getBeaconPower);
 
-assert('G10 Game.prototype._frameRay 仍在原型上（ray-sphere.mjs:145 用 Object.create 借原型实调）',
+assert('G10 Game.prototype._frameRay 仍在原型上（player-world.mjs:145 用 Object.create 借原型实调）',
   typeof Game.prototype._frameRay === 'function', 'typeof=' + typeof Game.prototype._frameRay);
 assert('G11 _frameRay 不是实例字段（改成类字段箭头函数会让借原型调用失效）',
   !Object.prototype.hasOwnProperty.call(g, '_frameRay'));
@@ -243,7 +243,7 @@ assert('G12 Game.prototype._anyInputBlockingUI 仍在原型上',
 assert('G13 _anyInputBlockingUI 不是实例字段（同上）',
   !Object.prototype.hasOwnProperty.call(g, '_anyInputBlockingUI'));
 
-// 与 ray-sphere.mjs:145 同款：借原型实调，验证契约真的可用而不只是"存在"
+// 与 player-world.mjs:145 同款：借原型实调，验证契约真的可用而不只是"存在"
 const fake = Object.create(Game.prototype);
 fake.frame = 7;
 fake.player = { position: { x: 1, y: 64, z: -3 } };

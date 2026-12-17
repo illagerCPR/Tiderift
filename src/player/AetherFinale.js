@@ -356,7 +356,7 @@ export class AetherFinale {
     }
   }
 
-  // 复潮状态切换（§5.4 不变量 1/2/3）：档案覆盖 + Sky 快照重跑 + 时间锚定上午
+  // 复潮状态切换（不变量见 docs/agent-notes/world.md）：档案覆盖 + Sky 快照重跑 + 时间锚定上午
   applyAetherDusk(on) {
     const g = this.game;
     g.aetherDusk = !!on;

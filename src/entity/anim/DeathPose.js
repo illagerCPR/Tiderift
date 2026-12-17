@@ -1,5 +1,5 @@
 // DeathPose.js -- 实体死亡躺倒姿态（B47，类原版）
-// 纯数学模块：不 import three、不碰 DOM，node 可直接单测（tests/build47-mob-death.mjs）。
+// 纯数学模块：不 import three、不碰 DOM，node 可直接单测（tests/player-animation.mjs）。
 //
 // 原版口径（防回退，勿改回"缩小 + 自旋 + 淡出"）：
 //   原版 LivingEntityRenderer.setupRotations 在实体本地空间（已偏航）绕 Z 轴侧倒：

@@ -27,7 +27,7 @@ const sides = [
     framework: TESTS_FRAMEWORK,
     files: listFiles('tests', (f) => f.endsWith('.mjs')),
     importRe: /(?:from|import)\s*\(?\s*['"]\.\/harness\.mjs['"]/,
-    min: 45,
+    min: 12,
   },
   {
     label: 'server/',

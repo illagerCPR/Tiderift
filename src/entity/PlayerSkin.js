@@ -41,7 +41,7 @@ const PART_DEFS = [
 //   「角色空间角点（右/左·上/下·前/后）→ 图集像素」逐点比对，6 部件×6 面×4 角=144 点全等。
 //   B41 前 back/top/bottom 三面全错（back 多翻 u、top 少翻 v、bottom 多翻 v），
 //   正面与左右两侧本来就对——默认皮肤这几处多为对称纯色，故长期未被肉眼发现。
-// 纪律：改这里必须跑 tests/build41-skin-uv.mjs（144 点钉值 + 负控）。
+// 纪律：改这里必须跑 tests/player-animation.mjs（144 点钉值 + 负控）。
 export const FACE_MAP = [
   { face: 0, sel: 'right', flipU: false, flipV: false },
   { face: 1, sel: 'left', flipU: false, flipV: false },

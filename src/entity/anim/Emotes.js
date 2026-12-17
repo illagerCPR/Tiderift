@@ -1,5 +1,5 @@
 // Emotes.js -- 表情动作定义与姿态解算（B63）
-// 纯数学模块：不 import three、不碰 DOM，node 可直接单测（tests/build63-emote.mjs）。
+// 纯数学模块：不 import three、不碰 DOM，node 可直接单测（tests/player-animation.mjs）。
 //
 // 设计要点（防回退）：
 //   1) 表情是**叠加层**：HumanoidAnimator 先算出行走/游泳/飞行/蹲伏等基础姿态，
