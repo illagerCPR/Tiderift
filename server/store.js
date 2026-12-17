@@ -10,10 +10,41 @@ const DEFAULT_DIR = process.env.TIDERIFT_DATA_DIR
   ? path.join(process.env.TIDERIFT_DATA_DIR, 'world')
   : path.join(path.dirname(fileURLToPath(import.meta.url)), 'world');
 
-// 房间名 -> 安全文件名（中文/字母/数字/连字符保留，其余替换为 _，空名回退 default）
+// 房间名 -> 安全文件名（字母/数字/下划线/连字符/中文保留，其余按 UTF-8 字节百分号编码，空名回退 default）。
+// Build 65 R8：原实现把所有非法字符替换为 _，导致 a:b 与 a_b 落到同一文件、跨房间覆盖；
+// 编码口径是单射的（% 本身也会编码为 %25），先截断 40 字符与内存房间名口径一致。
 export function roomFileName(name) {
+  const s = (String(name || '').trim() || 'default').slice(0, 40);
+  let out = '';
+  for (const ch of s) {
+    if (/^[A-Za-z0-9_\u4e00-\u9fa5-]$/.test(ch)) { out += ch; continue; }
+    for (const b of Buffer.from(ch, 'utf8')) out += '%' + b.toString(16).toUpperCase().padStart(2, '0');
+  }
+  return out || 'default';
+}
+
+// 旧版有损文件名口径：仅用于兼容读取升级前已存在的世界/档案文件（并校验快照 name 防撞名串档）
+function legacyRoomFileName(name) {
   const s = String(name || '').trim() || 'default';
   return s.replace(/[^\w\u4e00-\u9fa5-]/g, '_').slice(0, 40);
+}
+
+function worldFileOf(name, dir, legacy = false) {
+  return path.join(dir, (legacy ? legacyRoomFileName(name) : roomFileName(name)) + '.json');
+}
+function profilesFileOf(name, dir, legacy = false) {
+  return path.join(dir, 'players', (legacy ? legacyRoomFileName(name) : roomFileName(name)) + '.players.json');
+}
+// 旧世界快照确实属于该房间名时才认旧文件（旧映射非单射，避免把撞名房间的档读进来）
+function legacyBelongsTo(name, dir) {
+  const legacyWorld = worldFileOf(name, dir, true);
+  if (!fs.existsSync(legacyWorld)) return false;
+  try {
+    const snap = JSON.parse(fs.readFileSync(legacyWorld, 'utf8'));
+    return !!snap && snap.name === (String(name || '').trim() || 'default');
+  } catch {
+    return false;
+  }
 }
 
 function ensureDir(dir) {
@@ -89,7 +120,7 @@ export function roomSnapshot(room) {
 export function saveRoom(room, dir = DEFAULT_DIR) {
   ensureDir(dir);
   const data = roomSnapshot(room);
-  writeFileAtomic(path.join(dir, roomFileName(room.name) + '.json'), JSON.stringify(data, null, 2));
+  writeFileAtomic(worldFileOf(room.name, dir), JSON.stringify(data, null, 2));
 }
 
 // 坏档归档：移入 <dir>/corrupt/（默认即 server/world/corrupt/，跑批 rm -rf server/world 一并清理）
@@ -145,9 +176,56 @@ export function loadRooms(dir = DEFAULT_DIR) {
   return rooms;
 }
 
+// Build 65 R8：按房间名只读取单个世界存档（不再全量解析目录里的所有房间）
+// 坏档同样移入 corrupt/ 归档；不存在返回 null。兼容旧版有损文件名（仅当快照 name 匹配）。
+export function loadRoomSnapshot(name, dir = DEFAULT_DIR) {
+  let target = worldFileOf(name, dir);
+  if (!fs.existsSync(target)) {
+    const legacy = worldFileOf(name, dir, true);
+    if (legacy === target || !legacyBelongsTo(name, dir)) return null;
+    target = legacy;
+  }
+  let data = null;
+  try {
+    data = JSON.parse(fs.readFileSync(target, 'utf8'));
+  } catch (e) {
+    archiveCorrupt(dir, path.basename(target), `JSON 解析失败: ${e.message}`);
+    return null;
+  }
+  if (!isRoomSnapshot(data)) {
+    archiveCorrupt(dir, path.basename(target), '快照结构非法');
+    return null;
+  }
+  return data;
+}
+
+// 磁盘存档原文（管理面板备份导出用；同样只读该房间这一份，并尊重 TIDERIFT_DATA_DIR）
+export function loadRoomSnapshotText(name, dir = DEFAULT_DIR) {
+  let target = worldFileOf(name, dir);
+  if (!fs.existsSync(target)) {
+    const legacy = worldFileOf(name, dir, true);
+    if (legacy === target || !legacyBelongsTo(name, dir)) return null;
+    target = legacy;
+  }
+  try { return fs.readFileSync(target, 'utf8'); } catch { return null; }
+}
+
+// 房间是否在磁盘上留有数据（世界存档/玩家档案/备份任一项；供空房回收后的删房 API 判定存在性）
+export function roomDataExists(name, dir = DEFAULT_DIR) {
+  if (fs.existsSync(worldFileOf(name, dir)) || fs.existsSync(profilesFileOf(name, dir))) return true;
+  if (legacyBelongsTo(name, dir) &&
+      (fs.existsSync(worldFileOf(name, dir, true)) || fs.existsSync(profilesFileOf(name, dir, true)))) return true;
+  return listBackups(name, dir).length > 0;
+}
+
 // 删除某房间的世界存档（供测试/管理使用）
 export function deleteRoomFile(name, dir = DEFAULT_DIR) {
-  try { fs.unlinkSync(path.join(dir, roomFileName(name) + '.json')); } catch {}
+  try { fs.unlinkSync(worldFileOf(name, dir)); } catch {}
+  // 旧文件名仅在快照 name 匹配时清理，避免误删撞名房间的档
+  const legacy = worldFileOf(name, dir, true);
+  if (legacy !== worldFileOf(name, dir) && legacyBelongsTo(name, dir)) {
+    try { fs.unlinkSync(legacy); } catch {}
+  }
 }
 
 // ---- Idea-3C：玩家档案（server/world/players/<房间名>.players.json）----
@@ -155,29 +233,39 @@ export function deleteRoomFile(name, dir = DEFAULT_DIR) {
 // 结构：{ 昵称: { inventory, position, dim, health, food, saturation, xp, xpLevel, savedAt } }
 
 export function loadPlayerProfiles(roomName, dir = DEFAULT_DIR) {
-  const file = path.join(dir, 'players', roomFileName(roomName) + '.players.json');
+  const file = profilesFileOf(roomName, dir);
   try {
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
   } catch {
-    return {}; // 不存在/损坏 → 空档案（首次进房即建档）
+    // 不存在/损坏 → 尝试旧文件名（仅旧世界快照确实属于该房间名时，防撞名串档）
+    const legacy = profilesFileOf(roomName, dir, true);
+    if (legacy !== file && legacyBelongsTo(roomName, dir)) {
+      try {
+        const data = JSON.parse(fs.readFileSync(legacy, 'utf8'));
+        return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+      } catch { /* 回退空档案 */ }
+    }
+    return {}; // 首次进房即建档
   }
 }
 
 export function savePlayerProfiles(roomName, profiles, dir = DEFAULT_DIR) {
   const playersDir = path.join(dir, 'players');
   if (!fs.existsSync(playersDir)) fs.mkdirSync(playersDir, { recursive: true });
-  const file = path.join(playersDir, roomFileName(roomName) + '.players.json');
+  const file = profilesFileOf(roomName, dir);
   writeFileAtomic(file, JSON.stringify(profiles, null, 2));
 }
 
 export function deletePlayerProfiles(roomName, dir = DEFAULT_DIR) {
-  try { fs.unlinkSync(path.join(dir, 'players', roomFileName(roomName) + '.players.json')); } catch {}
+  try { fs.unlinkSync(profilesFileOf(roomName, dir)); } catch {}
+  const legacy = profilesFileOf(roomName, dir, true);
+  if (legacy !== profilesFileOf(roomName, dir) && legacyBelongsTo(roomName, dir)) {
+    try { fs.unlinkSync(legacy); } catch {}
+  }
 }
 
 // ---- Idea-4B：世界备份（<dir>/backups/<房间名>-<毫秒时间戳>.json）----
-
-const BACKUP_TS_RE = /-(\d+)\.json$/;
 
 // 备份目录路径（懒建）
 function backupsDir(dir) {
@@ -202,8 +290,10 @@ export function listBackups(roomName, dir = DEFAULT_DIR) {
   const out = [];
   for (const f of fs.readdirSync(d)) {
     if (!f.startsWith(prefix) || !f.endsWith('.json')) continue;
-    const m = f.match(BACKUP_TS_RE);
-    if (m) out.push({ file: f, ts: Number(m[1]) });
+    // Build 65 R8：前缀后的剩余部分必须全是毫秒时间戳数字，避免 room 的备份匹配到 room-1 的备份
+    const rest = f.slice(prefix.length, -'.json'.length);
+    if (!/^\d+$/.test(rest)) continue;
+    out.push({ file: f, ts: Number(rest) });
   }
   return out.sort((a, b) => b.ts - a.ts);
 }

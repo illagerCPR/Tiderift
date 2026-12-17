@@ -69,7 +69,15 @@ function getRoom(name) {
     room = new Room(key, (r) => store.saveRoom(r), serverConfig);
     room.playerProfiles = store.loadPlayerProfiles(key); // Idea-3C：档案随房间装入内存
     room.onSaveProfiles = (r) => store.savePlayerProfiles(r.name, r.playerProfiles);
-    const snap = store.loadRooms().find((s) => s.name === key);
+    // Build 65 R8：只读本房间存档（不再每次建房都全量解析目录里的所有世界文件）；
+    // 最后一人退房后从内存回收空房（存档已由 removePlayer → flushWorld/saveProfiles 落盘）
+    room.onEmpty = (r) => {
+      if (rooms.get(r.name) !== r) return;
+      rooms.delete(r.name);
+      lastBackupAt.delete(r.name);
+      console.log(`[世界] 房间「${r.name}」已无在线玩家，从内存回收（存档保留）`);
+    };
+    const snap = store.loadRoomSnapshot(key);
     if (snap) {
       room.restore(snap);
       console.log(`[世界] 恢复房间「${key}」seed=${room.seed} 方块${room.blocksTotal()} 掉落${room.drops.size}`);
@@ -87,13 +95,15 @@ function roomIsActive(name) {
 
 // 阶段11：房间白名单（config.roomWhitelist，名单为空/不存在 = 不启用，所有人可进）
 function whitelistAllows(roomName, playerName) {
-  const list = serverConfig.roomWhitelist && serverConfig.roomWhitelist[roomName];
+  const table = serverConfig.roomWhitelist;
+  const list = table && Object.prototype.hasOwnProperty.call(table, roomName) ? table[roomName] : null;
   if (!list || !list.length) return true;
   return list.includes(playerName);
 }
 
 // 初次进房（create_room/join_room）白名单拒绝：发 kicked（客户端停止自动重连）后断开底层连接
 function rejectByWhitelist(player, roomName) {
+  player._kicked = true; // Build 65 R8：拒绝后忽略该连接后续消息直至断开
   send(player.ws, { t: MSG.KICKED, reason: `房间「${roomName}」已启用白名单，你的昵称不在名单内` });
   setTimeout(() => { try { player.ws.close(); } catch {} }, 50);
   console.log(`[拒绝] ${player.name} 试图进入白名单房间「${roomName}」`);
@@ -215,13 +225,84 @@ function sendJson(res, code, obj) {
   res.end(body);
 }
 
+// Build 65 R8：请求体读取——超限/中断都必须 settle（原实现 destroy 后 Promise 悬挂）；
+// 解析结果必须是纯对象（JSON null/原始值不再让 `in` 抛 TypeError 变 500）。
+function bodyError(code, message) {
+  const e = new Error(message);
+  e.code = code;
+  return e;
+}
 function readBody(req) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    const MAX_BODY = 64 * 1024;
     let data = '';
-    req.on('data', (c) => { data += c; if (data.length > 64 * 1024) req.destroy(); });
-    req.on('end', () => { try { resolve(JSON.parse(data || '{}')); } catch { resolve({}); } });
-    req.on('error', () => resolve({}));
+    let size = 0;
+    let settled = false;
+    const finish = (fn) => { if (settled) return; settled = true; fn(); };
+    const fail = (code, message) => finish(() => reject(bodyError(code, message)));
+    req.on('data', (c) => {
+      if (settled) return;
+      size += c.length;
+      if (size > MAX_BODY) {
+        data = '';
+        fail('BODY_TOO_LARGE', '请求体过大（上限 64KB）');
+        try { req.resume(); } catch { /* 连接已不可读 */ }
+        return;
+      }
+      data += c;
+    });
+    req.on('end', () => {
+      if (settled) return;
+      let parsed;
+      try { parsed = JSON.parse(data || '{}'); } catch { fail('BODY_INVALID', '请求体不是合法 JSON'); return; }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        fail('BODY_INVALID', '请求体须为 JSON 对象');
+        return;
+      }
+      finish(() => resolve(parsed));
+    });
+    req.on('error', () => fail('BODY_ABORTED', '请求读取失败'));
+    req.on('aborted', () => fail('BODY_ABORTED', '请求已中断'));
+    req.on('close', () => { if (!settled) fail('BODY_ABORTED', '请求连接已关闭'); });
   });
+}
+
+// Build 65 R8：管理 API 跨站防护——浏览器带 Origin 时必须与 Host 同源；
+// 写请求若带 Content-Type 必须是 application/json，带 body 则必须声明该类型（拒绝 text/plain/表单简单请求）。
+function sameOriginOrNoOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true; // 非浏览器客户端（curl/测试）不带 Origin
+  let u;
+  try { u = new URL(origin); } catch { return false; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+  const host = String(req.headers.host || '').trim().toLowerCase();
+  return !!host && u.host.toLowerCase() === host;
+}
+function jsonContentTypeOk(req) {
+  if (req.method === 'GET' || req.method === 'HEAD') return true;
+  const ct = req.headers['content-type'];
+  if (ct !== undefined && !/^application\/json(?:\s*;|$)/i.test(String(ct).trim())) return false;
+  const len = Number(req.headers['content-length'] || 0);
+  const hasBody = (Number.isFinite(len) && len > 0) || !!req.headers['transfer-encoding'];
+  if (hasBody && ct === undefined) return false;
+  return true;
+}
+
+// 浏览器 WebSocket 握手的 Origin 校验：同主机（允许 5173→3001 端口不同的前后端分离开发）
+// 与回环地址等价（localhost/127.0.0.1/::1）；Node/测试客户端不带 Origin 放行。
+function wsOriginAllowed(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  let u;
+  try { u = new URL(origin); } catch { return false; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+  let hostUrl;
+  try { hostUrl = new URL('http://' + String(req.headers.host || '')); } catch { return false; }
+  const oh = u.hostname.toLowerCase();
+  const hh = hostUrl.hostname.toLowerCase();
+  if (oh === hh) return true;
+  const loop = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+  return loop.has(oh) && loop.has(hh);
 }
 
 const adminHtml = (() => {
@@ -509,6 +590,17 @@ async function handleHttpRequest(req, res) {
   // JSON API
   if (p.startsWith('/api/')) {
     try {
+      // Build 65 R8：先做跨站/内容类型守卫（皮肤代理走上方公开 GET，不在此列）
+      if (!sameOriginOrNoOrigin(req)) {
+        logAdmin('http-guard', `跨源请求被拒 ${req.method} ${p}`);
+        sendJson(res, 403, { error: '跨源请求被拒绝' });
+        return;
+      }
+      if (!jsonContentTypeOk(req)) {
+        logAdmin('http-guard', `非 JSON 管理请求被拒 ${req.method} ${p}`);
+        sendJson(res, 415, { error: '写请求须使用 application/json' });
+        return;
+      }
       // 阶段5 鉴权：开启 adminToken 后所有 API 都要求 Bearer 口令（未开则放行）
       // 阶段6：口令已过期 → 仅允许 POST /api/config 续期/关闭，其余 401；并记录失败尝试
       // 阶段11：viewer 角色只读——所有非 GET 请求 403（含 config/tokens/broadcast/kick/whitelist）
@@ -713,10 +805,14 @@ async function handleHttpRequest(req, res) {
           patch.mobs = body.mobs;
         }
         if (!('pvp' in patch) && !('mobs' in patch)) { sendJson(res, 400, { error: '至少提供 pvp 或 mobs 之一' }); return; }
-        if (roomName.length > 32) { sendJson(res, 400, { error: '房间名过长' }); return; }
-        const cur = (serverConfig.roomSettings && serverConfig.roomSettings[roomName]) || {};
+        if (roomName.length > 40) { sendJson(res, 400, { error: '房间名过长' }); return; }
+        if (!config.isSafeRoomNameKey(roomName)) { sendJson(res, 400, { error: '房间名非法' }); return; }
+        const settingsTable = serverConfig.roomSettings;
+        const cur = (settingsTable && Object.prototype.hasOwnProperty.call(settingsTable, roomName) ? settingsTable[roomName] : null) || {};
         const entry = { pvp: 'pvp' in patch ? patch.pvp : cur.pvp !== false, mobs: 'mobs' in patch ? patch.mobs : cur.mobs !== false };
-        serverConfig.roomSettings = { ...(serverConfig.roomSettings || {}), [roomName]: entry };
+        const nextSettings = { ...(serverConfig.roomSettings || {}) };
+        Object.defineProperty(nextSettings, roomName, { value: entry, enumerable: true, writable: true, configurable: true });
+        serverConfig.roomSettings = nextSettings;
         config.saveConfig(serverConfig);
         const room = rooms.get(roomName);
         if (room) {
@@ -741,11 +837,8 @@ async function handleHttpRequest(req, res) {
         if (room && room.seed !== null) {
           body = JSON.stringify(store.roomSnapshot(room), null, 2);
         } else {
-          // 房间不在内存：回读磁盘存档（服务器重启后未触碰的房间）
-          try {
-            const f = path.join(path.dirname(fileURLToPath(import.meta.url)), 'world', store.roomFileName(roomName) + '.json');
-            if (fs.existsSync(f)) body = fs.readFileSync(f, 'utf8');
-          } catch { /* 读盘失败按 404 处理 */ }
+          // 房间不在内存：回读磁盘存档（服务器重启后未触碰/已空房回收的房间；尊重 TIDERIFT_DATA_DIR）
+          body = store.loadRoomSnapshotText(roomName);
         }
         if (body === null) { sendJson(res, 404, { error: '房间不存在（无内存世界也无磁盘存档）' }); return; }
         const ts = Date.now();
@@ -785,15 +878,19 @@ async function handleHttpRequest(req, res) {
         const roomName = decodeURIComponent(m[1]);
         const action = m[2];
         const room = rooms.get(roomName);
-        if (!room) { sendJson(res, 404, { error: '房间不存在' }); return; }
         if (action === 'clear-drops') {
+          if (!room) { sendJson(res, 404, { error: '房间不存在' }); return; }
           const removed = room.clearDrops();
           logAdmin('clear-drops', `房间「${roomName}」清空 ${removed} 个掉落物`);
           sendJson(res, 200, { ok: true, removed });
           return;
         }
         if (action === 'delete') {
-          for (const id of [...room.players.keys()]) room.kickPlayer(id, '房间已被服务器管理员删除');
+          // R8：空房回收后房间可能只存在于磁盘（备份/世界存档/档案），删房 API 仍应可用
+          if (!room && !store.roomDataExists(roomName)) { sendJson(res, 404, { error: '房间不存在' }); return; }
+          if (room) {
+            for (const id of [...room.players.keys()]) room.kickPlayer(id, '房间已被服务器管理员删除');
+          }
           store.deleteRoomFile(roomName);
           store.deletePlayerProfiles(roomName); // S10：玩家档案文件（否则同名重建会「复活」旧档案）
           store.pruneBackups(roomName, 0);      // S10：该房间全部备份
@@ -820,7 +917,7 @@ async function handleHttpRequest(req, res) {
           return;
         }
         const nick = decodeURIComponent(pm[3]);
-        if (!(nick in profiles)) { sendJson(res, 404, { error: '该房间无此玩家档案' }); return; }
+        if (!Object.prototype.hasOwnProperty.call(profiles, nick)) { sendJson(res, 404, { error: '该房间无此玩家档案' }); return; }
         delete profiles[nick];
         if (room) room._profilesDirty = false; // 内存已改，直接落盘
         store.savePlayerProfiles(roomName, profiles);
@@ -830,6 +927,15 @@ async function handleHttpRequest(req, res) {
       }
       sendJson(res, 404, { error: '未知接口' });
     } catch (e) {
+      if (e && e.code === 'BODY_TOO_LARGE') {
+        try {
+          res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8', 'Connection': 'close' });
+          res.end(JSON.stringify({ error: e.message }));
+        } catch { /* 响应已不可写 */ }
+        return;
+      }
+      if (e && e.code === 'BODY_INVALID') { sendJson(res, 400, { error: e.message }); return; }
+      if (e && e.code === 'BODY_ABORTED') { try { if (!res.writableEnded) res.end(); } catch { /* 已关闭 */ } return; }
       sendJson(res, 500, { error: String(e && e.message || e) });
     }
     return;
@@ -864,7 +970,17 @@ const WS_MAX_CONNECTIONS = 256;
 const PRE_HELLO_MAX_BYTES = 4096;
 const PRE_HELLO_MAX_FRAMES = 8;
 const WS_MAX_BAD_FRAMES = 20;
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: WS_MAX_PAYLOAD });
+// Build 65 R8：WS 握手 Origin 校验（拒绝跨站页面连入；Node/测试客户端不带 Origin 放行）
+const wss = new WebSocketServer({
+  server,
+  path: '/ws',
+  maxPayload: WS_MAX_PAYLOAD,
+  verifyClient: (info, cb) => {
+    if (wsOriginAllowed(info.req)) { cb(true); return; }
+    console.log(`[拒绝] WS Origin 不被允许: ${info.origin || '(无)'} host=${info.req.headers.host || ''}`);
+    cb(false, 403, 'Forbidden');
+  },
+});
 
 // 掉落物过期清理：所有房间每 10s 扫一次，过期的广播 drop_taken
 const dropSweep = setInterval(() => { for (const r of rooms.values()) r.expireDrops(); }, 10000);
@@ -1006,6 +1122,7 @@ wss.on('connection', (ws, req) => {
   }
   console.log(`[+] 连接: ${addr}`);
   let player = null; // { id, ws, name, room? }；创建/加入房间后才进入某房间
+  let rejected = false; // 协议版本不符/已拒绝的连接在关闭前忽略后续消息
   let preHelloFrames = 0;
   let badFrames = 0;
 
@@ -1022,6 +1139,10 @@ wss.on('connection', (ws, req) => {
 
   ws.on('message', (raw) => {
     try {
+    // Build 65 R8：CLOSING/CLOSED 连接不再派发消息（ws.close 后 closeTimeout 内仍可能收到帧）
+    if (ws.readyState !== 1) return;
+    if (rejected) return;
+    if (player && player._kicked) return; // 被踢/被拒连接在底层关闭前不再写账本
     const rawLen = (raw && raw.length) || 0;
     // B38 L2：入向流量先记再解析——畸形包同样占用带宽，不该从统计里漏掉
     if (player && player.room) roomStats.add(player.room.name, { inMsgs: 1, inBytes: rawLen });
@@ -1052,6 +1173,7 @@ wss.on('connection', (ws, req) => {
         const rawVersion = msg.version;
         const legacy = rawVersion === undefined || rawVersion === null;
         if (!legacy && Number(rawVersion) !== PROTOCOL_VERSION) {
+          rejected = true;
           send(ws, { t: MSG.KICKED, reason: `协议版本不一致（服务器 v${PROTOCOL_VERSION}，客户端 v${String(rawVersion)}），请刷新页面后重试` });
           console.log(`[拒绝] 协议版本不一致: ${String(msg.name || '玩家').slice(0, 16)} v=${String(rawVersion)}`);
           setTimeout(() => { try { ws.close(); } catch {} }, 50);
@@ -1087,6 +1209,7 @@ wss.on('connection', (ws, req) => {
       if (!room.addPlayer(player)) return; // 房间已满：addPlayer 已发 kicked
       player.room = room;
       room.createRoom(player, msg);
+      if (player._kicked) player.room = null;
     } else if (msg.t === MSG.JOIN_ROOM) {
       const roomKey = normalizeRoomName(msg.room);
       if (!whitelistAllows(roomKey, player.name)) { rejectByWhitelist(player, roomKey); return; } // 阶段11：白名单
@@ -1094,7 +1217,7 @@ wss.on('connection', (ws, req) => {
       const room = getRoom(roomKey);
       if (!room.addPlayer(player)) return; // 房间已满：addPlayer 已发 kicked
       player.room = room;
-      room.joinRoom(player, msg);
+      if (!room.joinRoom(player, msg) || player._kicked) player.room = null;
     } else if (msg.t === MSG.LEAVE_ROOM) {
       if (player.room) player.room.removePlayer(player.id);
       player.room = null;
@@ -1130,6 +1253,14 @@ wss.on('connection', (ws, req) => {
     if (player && player.room) player.room.removePlayer(player.id);
     console.log(`[-] 断开: ${addr}`);
   });
+});
+
+// Build 65 R8：监听错误（EADDRINUSE/EACCES 等）显式报错退出，不再被 uncaughtException 兜底吞掉后空转
+server.on('error', (err) => {
+  const msg = (err && err.message) || String(err);
+  console.error(`[服务器] 监听失败 ${HOST}:${PORT}: ${msg}`);
+  try { logAdmin('listen-error', `监听失败 ${HOST}:${PORT}: ${msg}`); } catch { /* 日志失败不影响退出 */ }
+  process.exit(1);
 });
 
 server.listen(PORT, HOST, () => {

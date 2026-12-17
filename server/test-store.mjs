@@ -59,7 +59,8 @@ room2.restore({
 assert('过期掉落物被丢弃', room2.drops.size === 0);
 
 // 房间名 -> 文件名安全化
-assert('房间名安全化', store.roomFileName('a/b\\c:*.json') === 'a_b_c___json');
+assert('房间名安全化（非单射旧口径改百分号编码）', store.roomFileName('a/b\\c:*.json') === 'a%2Fb%5Cc%3A%2A%2Ejson');
+assert('房间名编码单射（a:b 与 a?b 不撞文件）', store.roomFileName('a:b') !== store.roomFileName('a?b') && store.roomFileName('a:b') !== store.roomFileName('a_b'));
 assert('空房间名回退 default', store.roomFileName('') === 'default');
 assert('中文房间名保留', store.roomFileName('测试世界') === '测试世界');
 

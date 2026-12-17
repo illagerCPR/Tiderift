@@ -279,6 +279,18 @@ console.log('服务器加固（网络层）回归 ================');
   assert('默认限速四档齐备（join30/skin30/profile60/skinFetch30）', /join: 30,/.test(cfgSrc) && /skin: 30,/.test(cfgSrc) && /profile: 60,/.test(cfgSrc) && /skinFetch: 30,/.test(cfgSrc));
   assert('sanitizeRateLimits 键集含新档', cfgSrc.includes("['chat', 'block', 'state', 'join', 'skin', 'profile', 'skinFetch', 'ruin', 'misc']"));
   assert('默认限速收录 misc 兜底档（300/min）', /misc: 300,/.test(cfgSrc));
+  assert('server.listen 有 error 监听（端口占用显式退出）', srv.includes("server.on('error'") && srv.includes('监听失败'));
+  assert('管理 API/WS 跨站守卫在位', srv.includes('sameOriginOrNoOrigin(req)') && srv.includes('jsonContentTypeOk(req)') && srv.includes('wsOriginAllowed(info.req)'));
+  assert('读体超限/中断必 settle（413/400 且不再悬挂）', srv.includes('BODY_TOO_LARGE') && srv.includes('BODY_ABORTED') && srv.includes("req.on('close'"));
+  assert('单房间读档 + 空房回收 + 备份磁盘回退（尊重数据目录）在位',
+    srv.includes('store.loadRoomSnapshot(key)') && srv.includes('room.onEmpty =') && srv.includes('store.loadRoomSnapshotText(roomName)'));
+  const roomSrc = fs.readFileSync(path.join(DIR, 'room.js'), 'utf8');
+  assert('单条/批量方块路径共用同一准入校验',
+    roomSrc.includes('_placementDenied(dim, blocks, key, x, y, z, id)') &&
+    (roomSrc.match(/_placementDenied\(/g) || []).length >= 3);
+  assert('safeInt/safeNum 只接受 typeof number',
+    roomSrc.includes("typeof v === 'number' && Number.isInteger(v)") &&
+    roomSrc.includes("typeof v === 'number' && Number.isFinite(v)"));
 }
 
 // --- 用例 7：R2 WS 传输层上限（大包/未握手垃圾帧/默认 misc 限速） ---
@@ -324,6 +336,129 @@ console.log('服务器加固（网络层）回归 ================');
   ok.ws.close(); p.ws.close();
   await sleep(200);
   assert('清理一次性房间', (await rmRoom(room)).status === 200);
+}
+
+// --- 用例 8：Build 65 R8 房间/管理稳健性 ---
+{
+  console.log('[8] R8：跨站守卫 / 读体边界 / 长房名白名单 / 踢出与空房回收');
+  const withAuth = (extra) => ({ ...(opToken ? { Authorization: 'Bearer ' + opToken } : {}), ...extra });
+
+  // (a) 管理 API：Origin / Content-Type 守卫与读体边界
+  const cfgBefore = (await api('GET', '/api/config')).data.config?.dropTtlMs;
+  const plain = await fetch(BASE + '/api/config', {
+    method: 'POST', headers: withAuth({ 'Content-Type': 'text/plain' }), body: JSON.stringify({ dropTtlMs: 12345 }),
+  });
+  assert('管理 API 写请求非 application/json → 415', plain.status === 415, 'status=' + plain.status);
+  const cfgAfter = (await api('GET', '/api/config')).data.config?.dropTtlMs;
+  assert('非 JSON 写请求未生效', cfgAfter === cfgBefore, `before=${cfgBefore} after=${cfgAfter}`);
+  const evilOrigin = await fetch(BASE + '/api/config', {
+    method: 'POST', headers: withAuth({ 'Content-Type': 'application/json', Origin: 'http://evil.example' }), body: '{}',
+  });
+  assert('管理 API 跨源 Origin 写请求 → 403', evilOrigin.status === 403, 'status=' + evilOrigin.status);
+  const evilGet = await fetch(BASE + '/api/status', { headers: withAuth({ Origin: 'http://evil.example' }) });
+  assert('管理 API 跨源 Origin 读请求 → 403', evilGet.status === 403, 'status=' + evilGet.status);
+  const sameOrigin = await fetch(BASE + '/api/config', {
+    method: 'POST', headers: withAuth({ 'Content-Type': 'application/json', Origin: BASE }), body: '{}',
+  });
+  assert('同源 Origin + JSON 写请求放行', sameOrigin.status === 200, 'status=' + sameOrigin.status);
+  const nullBody = await fetch(BASE + '/api/config', {
+    method: 'POST', headers: withAuth({ 'Content-Type': 'application/json' }), body: 'null',
+  });
+  assert('JSON null 请求体 → 400（不再 500）', nullBody.status === 400, 'status=' + nullBody.status);
+  const badJson = await fetch(BASE + '/api/config', {
+    method: 'POST', headers: withAuth({ 'Content-Type': 'application/json' }), body: '{bad json',
+  });
+  assert('非法 JSON 请求体 → 400', badJson.status === 400, 'status=' + badJson.status);
+  let bigStatus = 0, bigErr = '';
+  try {
+    const big = await fetch(BASE + '/api/config', {
+      method: 'POST', headers: withAuth({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ adminToken: 'x'.repeat(70000) }), signal: AbortSignal.timeout(5000),
+    });
+    bigStatus = big.status;
+  } catch (e) { bigErr = String((e && e.message) || e); }
+  assert('超过 64KB 请求体 → 413 且 Promise 不悬挂', bigStatus === 413, `status=${bigStatus} err=${bigErr}`);
+
+  // (b) WS Origin 校验
+  const probeOrigin = (origin) => new Promise((resolve) => {
+    const ws = new WebSocket(URL_WS, { origin });
+    let done = false;
+    const finish = (res) => { if (done) return; done = true; try { ws.close(); } catch {} resolve(res); };
+    ws.on('open', () => finish({ open: true, status: 101 }));
+    ws.on('unexpected-response', (req, res) => { res.resume(); finish({ open: false, status: res.statusCode }); });
+    ws.on('error', () => finish({ open: false, status: 0 }));
+    setTimeout(() => finish({ open: false, status: -1 }), 2000);
+  });
+  const badWs = await probeOrigin('http://evil.example');
+  assert('WS 跨源 Origin → 握手拒绝（403）', !badWs.open && badWs.status === 403, JSON.stringify(badWs));
+  const okWs = await probeOrigin('http://127.0.0.1:5173');
+  assert('WS 同主机异端口 Origin（5173→3001）放行', okWs.open === true, JSON.stringify(okWs));
+
+  // (c) 40 字符房间名白名单不再被 32 字符截断绕过
+  const longRoom = ('wl-' + tag).padEnd(40, 'x').slice(0, 40);
+  const allowedName = ('al' + tag).slice(0, 16);
+  const blockedName = ('bl' + tag).slice(0, 16);
+  const wLong = await api('POST', '/api/whitelist', { roomWhitelist: { [longRoom]: [allowedName] }, roomOps: {} });
+  assert('40 字符房间白名单可写入且 key 不被截断',
+    wLong.status === 200 && !!(wLong.data.roomWhitelist && wLong.data.roomWhitelist[longRoom]), JSON.stringify(wLong.data).slice(0, 120));
+  const blocked = await handshake(blockedName, PROTOCOL_VERSION);
+  send(blocked, 'join_room', { room: longRoom });
+  const blockedKick = await waitFor(blocked, (m) => m.t === 'kicked', 2000);
+  assert('40 字符房间白名单拦截非名单玩家', !!blockedKick && /白名单/.test(blockedKick.reason || ''), (blockedKick && blockedKick.reason) || '');
+  const allowed = await handshake(allowedName, PROTOCOL_VERSION);
+  send(allowed, 'join_room', { room: longRoom });
+  const allowedWi = await waitFor(allowed, (m) => m.t === 'world_info' && m.room === longRoom, 3000);
+  assert('40 字符房间名单内玩家可加入', !!allowedWi, `room=${allowedWi && allowedWi.room}`);
+  allowed.ws.close();
+  await sleep(300);
+  const wReset = await api('POST', '/api/whitelist', { roomWhitelist: {}, roomOps: {} });
+  assert('白名单已复位', wReset.status === 200);
+  assert('清理 40 字符一次性房间', (await rmRoom(longRoom)).status === 200);
+
+  // (d) 无效 recoveryId：kicked + 从 players 移除 + 空房回收，删房 API 仍可清理磁盘
+  const recRoom = 'hard-net-rec-' + tag;
+  const rec = await handshake('recbad' + tag, PROTOCOL_VERSION);
+  send(rec, 'create_room', { room: recRoom, seed: 5151, mode: 'survival' });
+  const recWi = await waitFor(rec, (m) => m.t === 'world_info' && m.room === recRoom, 3000);
+  assert('恢复用例前置：建房成功', !!recWi);
+  send(rec, 'join_room', { room: recRoom, recoveryId: 'bad id', resumeDim: 'overworld' });
+  const recKick = await waitFor(rec, (m) => m.t === 'kicked', 2000);
+  assert('无效 recoveryId → kicked 提示', !!recKick && /重连恢复信息无效/.test(recKick.reason || ''), (recKick && recKick.reason) || '');
+  assert('无效 recoveryId → 连接关闭', await waitClosed(rec));
+  await sleep(250);
+  const stRec = await api('GET', '/api/status');
+  assert('无效恢复玩家被移出且空房从内存回收', !(stRec.data.rooms || []).some((r) => r.name === recRoom),
+    JSON.stringify((stRec.data.rooms || []).map((r) => r.name)));
+  assert('空房回收后删房 API 仍可清理磁盘', (await rmRoom(recRoom)).status === 200);
+
+  // (e) 被踢连接在 CLOSING 窗口内的消息不再写账本/另开房间；最后一人离开回收空房
+  const kickRoom = 'hard-net-kick-' + tag;
+  const kickAlt = 'hard-net-kick-alt-' + tag;
+  const ka = await handshake('kiA' + tag, PROTOCOL_VERSION);
+  const kb = await handshake('kiB' + tag, PROTOCOL_VERSION);
+  send(ka, 'create_room', { room: kickRoom, seed: 6262, mode: 'survival' });
+  const kwi = await waitFor(ka, (m) => m.t === 'world_info' && m.room === kickRoom, 3000);
+  send(kb, 'join_room', { room: kickRoom });
+  const kwib = await waitFor(kb, (m) => m.t === 'world_info' && m.room === kickRoom, 3000);
+  assert('踢出用例前置：双人入房', !!kwi && !!kwib);
+  const kickedApi = await api('POST', '/api/kick', { playerId: ka.id, reason: 'r8-kick' });
+  assert('踢人接口返回 200', kickedApi.status === 200, JSON.stringify(kickedApi.data));
+  try { send(ka, 'block_set', { x: 42, y: 64, z: 42, id: 1 }); } catch { /* 连接可能已关 */ }
+  try { send(ka, 'join_room', { room: kickAlt }); } catch { /* 连接可能已关 */ }
+  const kaKicked = await waitFor(ka, (m) => m.t === 'kicked', 2000);
+  assert('被踢玩家收到 kicked', !!kaKicked);
+  await sleep(300);
+  assert('被踢连接 CLOSING 窗口消息不再广播方块',
+    !kb.inbox.some((m) => m.t === 'block_change' && m.x === 42 && m.y === 64 && m.z === 42));
+  const stKick = await api('GET', '/api/status');
+  const kickInfo = (stKick.data.rooms || []).find((r) => r.name === kickRoom);
+  assert('被踢玩家已不在房间玩家列表', !!kickInfo && !(kickInfo.players || []).some((pl) => pl.id === ka.id));
+  assert('被踢连接不能另开房间（后续消息被忽略）', !(stKick.data.rooms || []).some((r) => r.name === kickAlt));
+  kb.ws.close();
+  await sleep(300);
+  const stEmpty = await api('GET', '/api/status');
+  assert('最后一人离开后房间从内存回收', !(stEmpty.data.rooms || []).some((r) => r.name === kickRoom));
+  assert('回收后删房清理磁盘', (await rmRoom(kickRoom)).status === 200);
 }
 
 // 皮肤 IP 令牌桶是跨套件共享的进程内状态：留足补充时间，避免后续套件（test-skinlog）连吃 429

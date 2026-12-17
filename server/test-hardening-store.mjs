@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Room } from './room.js';
 import * as store from './store.js';
+import * as config from './config.js';
 import { assert, finish, counts, configure } from './test-lib.mjs';
 
 configure({ style: 'bracket' });
@@ -163,6 +164,58 @@ hroom.players.set(pC.id, pC);
 hroom.hostId = null;
 hroom.joinRoom(pC, {});
 assert('joinRoom 空位接管（与 createRoom 同口径）', hroom.hostId === pC.id, `hostId=${hroom.hostId}`);
+
+// ---- ⑤ Build 65 R8：文件名单射 / 备份前缀精确 / 单房间读取 / 配置映射表保留键 ----
+{
+  const names = ['a:b', 'a?b', 'a_b', 'a b', 'a/b', 'a\\b', '测试 世界', '测试_世界'];
+  const files = names.map((n) => store.roomFileName(n));
+  assert('roomFileName 为单射（特殊字符编码不再与下划线撞名）', new Set(files).size === names.length, files.join(' | '));
+  assert('roomFileName 百分号自身也会编码（% 不产生歧义）', store.roomFileName('a%3Ab') !== store.roomFileName('a:b'));
+
+  const fakeRoom = (name) => ({
+    name, seed: 1, time: 0.5, nextDropId: 1, nextMobId: 1,
+    dimensionBlocks: new Map(), dimensionContainers: new Map(), drops: new Map(),
+  });
+  const bdir = path.join(tmpRoot, 'backup-prefix');
+  const aFile = store.backupRoom(fakeRoom('a'), bdir);
+  const a1File = store.backupRoom(fakeRoom('a-1'), bdir);
+  const listA = store.listBackups('a', bdir);
+  assert('listBackups(room) 不匹配 room-1 的备份（前缀精确到时间戳）',
+    listA.length === 1 && listA[0].file === aFile, JSON.stringify(listA));
+  store.pruneBackups('a', 0, bdir);
+  assert('pruneBackups(room) 不误删 room-1 的备份',
+    !fs.existsSync(path.join(bdir, 'backups', aFile)) && fs.existsSync(path.join(bdir, 'backups', a1File)));
+  assert('roomDataExists 识别磁盘备份', store.roomDataExists('a-1', bdir) === true && store.roomDataExists('nope', bdir) === false);
+
+  const sdir = path.join(tmpRoot, 'single-read');
+  fs.mkdirSync(sdir, { recursive: true });
+  const snapA = { name: 'room-a', seed: 11, time: 0.5, dimensionBlocks: {}, dimensionContainers: {}, drops: [] };
+  fs.writeFileSync(path.join(sdir, store.roomFileName('room-a') + '.json'), JSON.stringify(snapA));
+  fs.writeFileSync(path.join(sdir, 'unrelated-broken.json'), '{"name":"x","seed":');
+  const single = store.loadRoomSnapshot('room-a', sdir);
+  assert('loadRoomSnapshot 只读目标房间并返回快照', !!single && single.name === 'room-a' && single.seed === 11);
+  assert('loadRoomSnapshot 不扫描/归档其它房间坏档',
+    fs.existsSync(path.join(sdir, 'unrelated-broken.json')) && !fs.existsSync(path.join(sdir, 'corrupt')));
+  assert('loadRoomSnapshot 对不存在的房间返回 null', store.loadRoomSnapshot('missing-room', sdir) === null);
+
+  const longRoom = 'n'.repeat(40);
+  const rawMap = JSON.parse('{"__proto__":["hacker"],"constructor":["c"],"' + longRoom + '":["alice"]}');
+  const cleanMap = config.sanitizeRoomNameMap(rawMap);
+  assert('sanitizeRoomNameMap 拒绝 __proto__/constructor 保留键',
+    Object.getPrototypeOf(cleanMap) === Object.prototype &&
+    !Object.prototype.hasOwnProperty.call(cleanMap, '__proto__') &&
+    !Object.prototype.hasOwnProperty.call(cleanMap, 'constructor') &&
+    !Object.prototype.hasOwnProperty.call(cleanMap, 'prototype'));
+  assert('房间名单 key 上限 40 与 ROOM_NAME_MAX 对齐（不再截成 32）',
+    Object.prototype.hasOwnProperty.call(cleanMap, longRoom) && cleanMap[longRoom][0] === 'alice');
+  const rawSettings = JSON.parse('{"__proto__":{"pvp":false},"constructor":{"mobs":false},"' + longRoom + '":{"mobs":false}}');
+  const cleanSettings = config.sanitizeRoomSettings(rawSettings);
+  assert('sanitizeRoomSettings 拒绝保留键且保留 40 字符房间名',
+    Object.getPrototypeOf(cleanSettings) === Object.prototype &&
+    !Object.prototype.hasOwnProperty.call(cleanSettings, '__proto__') &&
+    Object.prototype.hasOwnProperty.call(cleanSettings, longRoom) &&
+    cleanSettings[longRoom].mobs === false);
+}
 
 // ---- 清理：只清本套件产生的文件 ----
 fs.rmSync(tmpRoot, { recursive: true, force: true });

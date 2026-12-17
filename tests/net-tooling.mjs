@@ -280,6 +280,7 @@ assert('最后一名玩家退房触发世界强刷（onSave +1 且脏标记复�
 
 // ── B32-1：空气修改必须作为账本值跨快照与加入回放保留 ───────────────────
 const airLedger = new Room('t-air-ledger');
+airLedger.seed = 4242; // 真实房间有 seed；restore 严格 safeInt 不再把 null 强转为 0
 const miner = fakePlayer(1, 'Miner');
 airLedger.addPlayer(miner);
 airLedger.onBlockSet(miner, { x: 11, y: 64, z: -2, id: 0 });
@@ -1206,6 +1207,104 @@ await isolated(async () => {
     'world_info 与 restart_world 共用同一启动守卫');
   ok(/Promise\.resolve\(applied\)[\s\S]{0,240}?\.then\([\s\S]{0,240}?\.catch\(/.test(mainSrc),
     'dimension_world 无论是否带 recoveryId 都挂 catch');
+});
+
+// ── net-r8-server-hardening ──────────────────────────────────────────────────
+await isolated(async () => {
+  const { ok } = await import('./harness.mjs');
+  const { Room } = await import('../server/room.js');
+  const { BlockRegistry } = await import('../src/core/BlockRegistry.js');
+  await import('../src/blocks/BlockDefs.js');
+  const { HOPPER_FACING_BY_ID, FLOW_HOPPER_LIMIT } = await import('../server/flow.js');
+  const { INDUSTRY_BLOCK_LIMIT, NETWORK_MAX_NODES } = await import('../src/content/industry/defs.js');
+
+  const fakeWs = () => ({ readyState: 1, bufferedAmount: 0, sent: [], send(buf) { this.sent.push(JSON.parse(buf)); } });
+  const fakePlayer = (id, name) => ({ id, name, dim: 'overworld', ws: fakeWs(), pos: { x: 0, y: 66, z: 0 }, alive: true });
+  const roomWith = (name, extras = null) => {
+    const room = new Room(name);
+    room.seed = 4242;
+    room.extraContent = extras;
+    const p = fakePlayer(1, 'Tester');
+    room.addPlayer(p);
+    return { room, p };
+  };
+
+  // ① 批量通道必须执行与单条相同的漏斗上限（64）
+  {
+    const { room, p } = roomWith('r8-batch-hopper');
+    const hopperId = [...HOPPER_FACING_BY_ID.keys()][0];
+    const list = [];
+    for (let i = 0; i < FLOW_HOPPER_LIMIT + 6; i++) list.push([i, 64, 0, hopperId]);
+    room.onBlockSetBatch(p, { list });
+    ok(room._hopperTotal() === FLOW_HOPPER_LIMIT, `批量写漏斗不超过 ${FLOW_HOPPER_LIMIT} 上限`, room._hopperTotal());
+    ok(room.dimBucket(room.dimensionBlocks, 'overworld').size === FLOW_HOPPER_LIMIT, '超限漏斗不进入方块账本');
+    ok(p.ws.sent.filter((m) => m.t === 'block_change').length === 6, '被拒的 6 格逐格回滚发起者');
+    ok(p.ws.sent.some((m) => m.t === 'chat' && /漏斗已达上限/.test(m.text || '')), '批量超限同样收到上限提示');
+  }
+
+  // ② 批量通道必须执行工业方块总数上限（512）
+  {
+    const { room, p } = roomWith('r8-batch-industry', { schema: 1, industry: true, magic: false });
+    const boilerId = BlockRegistry.getId('tide_boiler');
+    const list = [];
+    // 间距 3 让每台机器各自成网，避免先撞 128 节点单网上限
+    for (let i = 0; i < INDUSTRY_BLOCK_LIMIT; i++) list.push([i * 3, 64, 0, boilerId]);
+    room.onBlockSetBatch(p, { list });
+    ok(room._industryBlockTotal() === INDUSTRY_BLOCK_LIMIT, `批量写入工业方块至 ${INDUSTRY_BLOCK_LIMIT} 上限`, room._industryBlockTotal());
+    room.onBlockSetBatch(p, { list: [[6000, 64, 0, boilerId]] });
+    ok(room._industryBlockTotal() === INDUSTRY_BLOCK_LIMIT &&
+        !room.dimBucket(room.dimensionBlocks, 'overworld').has('6000,64,0'), '第 513 个工业方块经批量通道被拒');
+    ok(p.ws.sent.some((m) => m.t === 'chat' && /潮工方块已达上限/.test(m.text || '')), '批量工业超限收到提示');
+  }
+
+  // ③ 批量通道必须执行单网络节点上限（128），且只限制同一网络
+  {
+    const { room, p } = roomWith('r8-batch-network', { schema: 1, industry: true, magic: false });
+    const shaftId = BlockRegistry.getId('drive_shaft');
+    const list = [];
+    for (let i = 0; i < NETWORK_MAX_NODES; i++) list.push([i, 64, 0, shaftId]);
+    room.onBlockSetBatch(p, { list });
+    ok(room._industryBlockTotal() === NETWORK_MAX_NODES, '批量写入 128 节传动轴全部通过', room._industryBlockTotal());
+    room.onBlockSetBatch(p, { list: [[NETWORK_MAX_NODES, 64, 0, shaftId]] });
+    const over = `${NETWORK_MAX_NODES},64,0`;
+    ok(!room.dimBucket(room.dimensionBlocks, 'overworld').has(over), '第 129 节同网传动轴经批量通道被拒');
+    ok(p.ws.sent.some((m) => m.t === 'chat' && /节点/.test(m.text || '')), '批量并网超限收到提示');
+    // 另一张独立网络的起点仍然允许（上限按单网络计）
+    room.onBlockSetBatch(p, { list: [[0, 64, 50, shaftId]] });
+    ok(room.dimBucket(room.dimensionBlocks, 'overworld').has('0,64,50'), '独立新网络不受旧网络满额影响');
+  }
+
+  // ④ safeInt/safeNum 只接受 number：JSON null/字符串/布尔不再被 Number() 强转
+  {
+    const { room, p } = roomWith('r8-numeric-strict');
+    p.pos = { x: 1.5, y: 64, z: -2.5, yaw: 0.25, pitch: 0.5 };
+    p.health = 17; p.food = 18; p.saturation = 4;
+    room.onPlayerState(p, { x: null, y: null, z: null, yaw: null, pitch: null, health: null, food: null, saturation: null });
+    ok(p.pos.x === 1.5 && p.pos.y === 64 && p.pos.z === -2.5 && p.pos.yaw === 0.25 && p.pos.pitch === 0.5,
+      'player_state 的 null 坐标/朝向回落旧值（不再归 0）');
+    room.onPlayerState(p, { x: '12', y: '64', z: '0', yaw: '1', pitch: '0' });
+    ok(p.pos.x === 1.5 && p.pos.y === 64 && p.pos.z === -2.5, 'player_state 的字符串坐标被忽略');
+    room.onPlayerFull(p, { health: null, food: '5', saturation: true, mode: 'survival' });
+    ok(p.health === 17 && p.food === 18 && p.saturation === 4, 'player_full 的非数字数值不会覆盖档案');
+  }
+
+  // ⑤ 同房重进：先摘净旧队伍成员资格（不再留幽灵队伍/成员）
+  {
+    const { room } = roomWith('r8-team-rejoin');
+    const a = room.players.get(1);
+    const b = fakePlayer(2, 'Buddy');
+    const c = fakePlayer(3, 'Other');
+    room.addPlayer(b); room.addPlayer(c);
+    room.onTeamJoin(a, { team: 'alpha' });
+    room.onTeamJoin(b, { team: 'alpha' });
+    room.onTeamJoin(c, { team: 'beta' });
+    ok(room.teams.size === 2 && room.teams.get('alpha').members.size === 2, '前置：两支队伍各有人在' );
+    // 同连接对当前房间重发 join_room：index 先 addPlayer 再 joinRoom
+    room.addPlayer(a);
+    ok(!room.teams.has('alpha') && a.team === null && b.team === null, '队长重进同房：旧队解散、无幽灵成员');
+    ok(room.teams.has('beta') && room.teams.get('beta').members.size === 1, '其他队伍不受影响');
+    ok(room.teamsPayload().teams.every((t) => t.members.every((m) => room.players.has(m.id))), '队伍列表不含幽灵成员');
+  }
 });
 
 finish('net-tooling');

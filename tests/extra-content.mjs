@@ -298,7 +298,8 @@ function run(r, seconds, manifest = BOTH) {
   ok(/isIndustryId\(id\) && !industryAllowedIn\(id, this\.extraContent\)/.test(room),
     '单格方块写入按 id 查归属（联动方块要双开）');
   const gateLines = room.split('\n').filter((l) => l.includes('industryAllowedIn(id, this.extraContent)'));
-  ok(gateLines.length === 2, '单格与批量两条写入路径都走同一判定');
+  ok(gateLines.length === 1 && (room.match(/this\._placementDenied\(dim, blocks, key, x, y, z, id\)/g) || []).length === 2,
+    '单格与批量两条写入路径共用同一判定（归属/漏斗/工业/网络上限）');
   ok(/tickIndustry\(idx, states, dt, networks, this\.extraContent, overloads\)/.test(room),
     '服务器 tick 把世界清单与过载账本一起交给纯算法');
   const ind = src('../server/industry.js');

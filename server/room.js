@@ -46,14 +46,12 @@ const REPLAY_CHUNK = 512;
 // S9：单连接发送缓冲背压阈值（超过则让出事件循环等排空，不丢账本项）
 const REPLAY_BACKPRESSURE_BYTES = 1024 * 1024;
 
-// 安全整数/浮点转换，防脏包
+// 安全整数/浮点转换，防脏包（Build 65 R8：只接受 typeof number，避免 null→0、"12"→12、true→1 混过）
 function safeInt(v, fallback = 0) {
-  const n = Number(v);
-  return Number.isInteger(n) && Math.abs(n) <= 30000000 ? n : fallback;
+  return typeof v === 'number' && Number.isInteger(v) && Math.abs(v) <= 30000000 ? v : fallback;
 }
 function safeNum(v, fallback = 0) {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
+  return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
 }
 // S2：快照内层账本条目必须是 [键, 值] 数组（畸形档里的 null/数字条目会让解构抛 TypeError）
 function safeEntries(v) {
@@ -918,7 +916,8 @@ export class Room {
 
   // Idea-4A：房间开关（config.roomSettings[房间名]，未配置/缺字段 = 全开）
   settings() {
-    const s = this.config && this.config.roomSettings && this.config.roomSettings[this.name];
+    const table = this.config && this.config.roomSettings;
+    const s = table && Object.prototype.hasOwnProperty.call(table, this.name) ? table[this.name] : null;
     return { pvp: !s || s.pvp !== false, mobs: !s || s.mobs !== false };
   }
 
@@ -926,9 +925,19 @@ export class Room {
     // 管理面板配置的房间人数上限（超出拒绝入房）
     const cap = (this.config && this.config.maxPlayersPerRoom) || 10;
     if (this.players.size >= cap) {
+      p._kicked = true;
+      p.room = null;
       this.sendTo(p, MSG.KICKED, { reason: `房间「${this.name}」已满（上限 ${cap} 人）` });
       setTimeout(() => { try { p.ws.close(); } catch {} }, 50);
       return false;
+    }
+    // Build 65 R8：同连接对同房间重进时先摘净旧队伍成员资格（否则 teams 里留幽灵成员）
+    if (this.players.has(p.id)) {
+      this._cancelBlockReplay(p);
+      if (p.team) {
+        this.leaveTeam(p);
+        this.broadcast(MSG.TEAMS, this.teamsPayload());
+      }
     }
     p.mode = 'survival';
     p.team = null; // B38 L3：队伍是会话级内存状态，进房一律从「无队伍」开始
@@ -1008,6 +1017,13 @@ export class Room {
     if (hadTeam) this.leaveTeam(p);
     this._cancelBlockReplay(p);
     p._recovery = null;
+    // Build 65 R8：施法冷却记账按 player.id 累积，退房一并清掉（player.id 永不复用）
+    if (this._magicCastAt && this._magicCastAt.size) {
+      const prefix = id + '|';
+      for (const key of [...this._magicCastAt.keys()]) {
+        if (key.startsWith(prefix)) this._magicCastAt.delete(key);
+      }
+    }
     this.players.delete(id);
     this.playerSkins.delete(id); // Build 21 M2：皮肤为内存态（重连后客户端重发）
     this.broadcast(MSG.PLAYER_LEAVE, { id, name: p.name });
@@ -1019,6 +1035,8 @@ export class Room {
     if (this.hostId === id) {
       this.hostId = this.players.size ? this.players.keys().next().value : null;
     }
+    // Build 65 R8：空房回调——index 收到后从 rooms Map 回收该房间（存档已落盘，下次按名恢复）
+    if (this.players.size === 0 && this.onEmpty) this.onEmpty(this);
     console.log(`[!] ${p.name} 离开房间「${this.name}」，剩余 ${this.players.size} 人`);
   }
 
@@ -1029,6 +1047,8 @@ export class Room {
     const p = this.players.get(id);
     if (!p) return false;
     this.sendTo(p, MSG.KICKED, { reason });
+    p._kicked = true; // Build 65 R8：被踢/被拒后忽略该连接后续消息
+    p.room = null;    // 同步清 index 闭包里的房间引用，防止 CLOSING 期间继续派发
     this.removePlayer(id);
     // 让 kicked 消息有时间送达再断开底层连接
     setTimeout(() => { try { p.ws.close(); } catch {} }, 50);
@@ -1105,6 +1125,8 @@ export class Room {
   }
 
   createRoom(player, msg) {
+    const hadSeed = this.seed !== null;
+    const hadExtras = this.extraContent !== null;
     // B51：清单先于种子固定——首次开房采用建房者草稿，重复开房/恢复沿用房间记录；
     // 房间清单来自不支持的 schema、或房主客户端不支持该组合时拒绝（不静默降级）
     if (!this._applyCreationExtras(player, msg)) return;
@@ -1116,12 +1138,14 @@ export class Room {
     // S5：hostId 仅在空位或原 host 已离线时接管（与 joinRoom 同口径），防同房二次「创建房间」夺权
     if (this.hostId === null || !this.players.has(this.hostId)) this.hostId = player.id;
     this.sendTo(player, MSG.ROOM_CREATED, { roomId: this.name });
+    this.sendTo(player, MSG.TEAMS, this.teamsPayload()); // R8：同房重进后队伍状态以服务器为准
     // restart=true 表示世界内换房到新房间：客户端需重启本地世界（新 seed）
     this.sendTo(player, MSG.WORLD_INFO, { seed: this.seed, mode: player.mode, time: this.time, hostId: this.hostId, room: this.name, restart: !!msg.restart, biomeScale: this.biomeScale, extraContent: serializeExtraContent(this.extraContent), aetherDusk: !!this.aetherDusk, finale: this.finaleInfo(), settings: this.settings() });
     this.sendTo(player, MSG.BLUEPRINTS, this.blueprintsPayload());
     this.sendTo(player, MSG.RUIN_STATE, this.ruinsPayload()); // B35 D：遗迹账本全量
     this.broadcast(MSG.PLAYER_JOIN, this.joinInfo(player), player.id);
-    this.save();
+    // R8：只有首次固定世界快照（seed/额外内容清单）才立即落盘；重复 create_room 不再全量写盘
+    if (!hadSeed || !hadExtras) this.save();
     console.log(`[+] ${player.name} 创建房间「${this.name}」seed=${this.seed} (host)`);
   }
 
@@ -1132,9 +1156,8 @@ export class Room {
       const recoveryId = typeof msg.recoveryId === 'string' ? msg.recoveryId : '';
       const dim = typeof msg.resumeDim === 'string' ? msg.resumeDim : '';
       if (!/^[a-z0-9-]{1,64}$/i.test(recoveryId) || !DIMENSIONS[dim] || !DIMENSIONS[dim].implemented) {
-        this.sendTo(player, MSG.KICKED, { reason: '重连恢复信息无效，请重新连接' });
-        setTimeout(() => { try { player.ws.close(); } catch {} }, 50);
-        return false;
+        // Build 65 R8：无效恢复信息也必须摘除玩家登记（原路径只关连接不移除 → 占位幽灵）
+        return this._rejectExtra(player, '重连恢复信息无效，请重新连接');
       }
       recovery = { recoveryId, dim };
       player.dim = dim;
@@ -1165,7 +1188,8 @@ export class Room {
         biomeScale: msg && msg.biomeScale,
         extraContent: msg && msg.extraContent,
       });
-      return true;
+      // R8：创建被拒（清单非法/不支持）时 kickPlayer 已摘除玩家，不能报成功
+      return this.players.get(player.id) === player && !player._kicked;
     }
     // B51：加入已有房间——本地草稿完全忽略，只按房间权威清单校验客户端能力
     const joinedUnsupported = this.unsupportedExtras(player);
@@ -1208,7 +1232,7 @@ export class Room {
     }
     this.broadcast(MSG.PLAYER_JOIN, this.joinInfo(player), player.id);
     // Idea-3C：进房下发该昵称已有档案（仅发本人；客户端在世界就绪后应用）
-    const prof = this.playerProfiles[player.name];
+    const prof = Object.prototype.hasOwnProperty.call(this.playerProfiles, player.name) ? this.playerProfiles[player.name] : null;
     if (prof) this.sendTo(player, MSG.PLAYER_PROFILE, { profile: prof });
     // Build 21 M2：回放房内其他玩家的皮肤（内存账本；新玩家随后 sendSkin 上报自己的）
     for (const [id, sk] of this.playerSkins) {
@@ -1312,7 +1336,10 @@ export class Room {
   onProfileSave(player, msg) {
     const prof = sanitizePlayerProfile(msg.profile);
     if (!prof) return; // 非法档案静默丢弃（信任场景下的最低防线）
-    this.playerProfiles[player.name] = prof;
+    // R8：用 defineProperty 写入自有键，昵称恰为 __proto__ 时也不会改档案表原型
+    Object.defineProperty(this.playerProfiles, player.name, {
+      value: prof, enumerable: true, writable: true, configurable: true,
+    });
     this._profilesDirty = true;
   }
 
@@ -1350,7 +1377,8 @@ export class Room {
   isOperator(player) {
     if (!player) return false;
     if (player.id === this.hostId) return true;
-    const ops = this.config && this.config.roomOps && this.config.roomOps[this.name];
+    const table = this.config && this.config.roomOps;
+    const ops = table && Object.prototype.hasOwnProperty.call(table, this.name) ? table[this.name] : null;
     return !!(ops && ops.length && ops.includes(player.name));
   }
 
@@ -1455,6 +1483,36 @@ export class Room {
     }
   }
 
+  // Build 65 R8：单条与批量共用的放置准入校验（返回拒绝类型，null=允许）。
+  // 规则：模块开关（魔法/工业/联动）→ 每房间漏斗上限 → 潮工方块总数上限 → 单网络节点上限。
+  _placementDenied(dim, blocks, key, x, y, z, id) {
+    if (isMagicId(id) && !(this.extraContent && this.extraContent.magic === true)) return 'magic';
+    if (isIndustryId(id) && !industryAllowedIn(id, this.extraContent)) return 'module';
+    const prevId = blocks.has(key) ? blocks.get(key) : 0;
+    if (isHopperId(id)) {
+      const hoppers = this.dimBucket(this.dimensionHoppers, dim);
+      if (!hoppers.has(key) && this._hopperTotal() >= FLOW_HOPPER_LIMIT) return 'hopper';
+    }
+    // B53 R3：潮工方块两道上限——每房间方块总数 + 单网络节点数（已在该格的工业方块替换不算新增）
+    if (isIndustryId(id) && !industryKindOf(prevId)) {
+      if (this._industryBlockTotal() >= INDUSTRY_BLOCK_LIMIT) return 'industry';
+      const size = projectedNetworkSize(
+        this._industryNetworks(dim),
+        this.dimBucket(this.dimensionIndustryBlocks, dim), x, y, z,
+        this.dimBucket(this.dimensionIndustry, dim),
+      );
+      if (size > NETWORK_MAX_NODES) return 'network';
+    }
+    return null;
+  }
+
+  _denialChatText(kind) {
+    if (kind === 'hopper') return `本房间漏斗已达上限（${FLOW_HOPPER_LIMIT} 个）`;
+    if (kind === 'industry') return `本房间潮工方块已达上限（${INDUSTRY_BLOCK_LIMIT} 个）`;
+    if (kind === 'network') return `再连一节就超过 ${NETWORK_MAX_NODES} 节点：这条轴太长了`;
+    return '';
+  }
+
   onBlockSet(player, msg) {
     const x = safeInt(msg.x), y = safeInt(msg.y), z = safeInt(msg.z), id = safeInt(msg.id);
     if (id < 0 || id > 65535) return;
@@ -1462,46 +1520,12 @@ export class Room {
     const blocks = this.dimBucket(this.dimensionBlocks, dim);
     const containers = this.dimBucket(this.dimensionContainers, dim);
     const key = `${x},${y},${z}`;
-    // B36 F-1：每房间漏斗上限——超出不入账，把发起者本地放置回滚并提示
-    // （放置目标必为空气/可替换格，回滚到账本既有值或 0 与本地现状一致）
-    // B51 R4：未启用魔法的世界拒绝写入魔法装置（同样回滚）
-    if (isMagicId(id) && !(this.extraContent && this.extraContent.magic === true)) {
+    const denied = this._placementDenied(dim, blocks, key, x, y, z, id);
+    if (denied) {
       this.sendTo(player, MSG.BLOCK_CHANGE, { x, y, z, id: blocks.has(key) ? blocks.get(key) : 0, by: 0, d: dim });
+      const text = this._denialChatText(denied);
+      if (text) this.sendTo(player, MSG.CHAT, { from: '系统', fromId: 0, text });
       return;
-    }
-    // B51 R3：未启用工业的世界拒绝写入工业方块（回滚发起者本地预测；只放方块，不做猜测修复）
-    // B56 R1：联动方块（刻纹压印机）还要魔法也开着——归属需求按 id 查同一张表
-    if (isIndustryId(id) && !industryAllowedIn(id, this.extraContent)) {
-      this.sendTo(player, MSG.BLOCK_CHANGE, { x, y, z, id: blocks.has(key) ? blocks.get(key) : 0, by: 0, d: dim });
-      return;
-    }
-    if (isHopperId(id)) {
-      const hoppers = this.dimBucket(this.dimensionHoppers, dim);
-      if (!hoppers.has(key) && this._hopperTotal() >= FLOW_HOPPER_LIMIT) {
-        this.sendTo(player, MSG.BLOCK_CHANGE, { x, y, z, id: blocks.has(key) ? blocks.get(key) : 0, by: 0, d: dim });
-        this.sendTo(player, MSG.CHAT, { from: '系统', fromId: 0, text: `本房间漏斗已达上限（${FLOW_HOPPER_LIMIT} 个）` });
-        return;
-      }
-    }
-    // B53 R3：潮工方块两道上限——每房间方块总数 + 单网络节点数，超限拒绝放置并回滚
-    //（计划 §5.4：超限拒绝放置并回滚，不静默截断网络）。已在该格的工业方块替换不算新增。
-    if (isIndustryId(id) && !industryKindOf(blocks.has(key) ? blocks.get(key) : 0)) {
-      const prevId = blocks.has(key) ? blocks.get(key) : 0;
-      if (this._industryBlockTotal() >= INDUSTRY_BLOCK_LIMIT) {
-        this.sendTo(player, MSG.BLOCK_CHANGE, { x, y, z, id: prevId, by: 0, d: dim });
-        this.sendTo(player, MSG.CHAT, { from: '系统', fromId: 0, text: `本房间潮工方块已达上限（${INDUSTRY_BLOCK_LIMIT} 个）` });
-        return;
-      }
-      const size = projectedNetworkSize(
-        this._industryNetworks(dim),
-        this.dimBucket(this.dimensionIndustryBlocks, dim), x, y, z,
-        this.dimBucket(this.dimensionIndustry, dim),
-      );
-      if (size > NETWORK_MAX_NODES) {
-        this.sendTo(player, MSG.BLOCK_CHANGE, { x, y, z, id: prevId, by: 0, d: dim });
-        this.sendTo(player, MSG.CHAT, { from: '系统', fromId: 0, text: `再连一节就超过 ${NETWORK_MAX_NODES} 节点：这条轴太长了` });
-        return;
-      }
     }
     // 0 是确定性地形上的显式空气修改，不能与“该坐标没有账本项”混为一谈。
     blocks.set(key, id);
@@ -1526,15 +1550,22 @@ export class Room {
     const blocks = this.dimBucket(this.dimensionBlocks, dim);
     const containers = this.dimBucket(this.dimensionContainers, dim);
     const changes = [];
+    let rollback = null;
+    const deniedKinds = new Set();
     for (const it of msg.list) {
       if (!Array.isArray(it) || it.length !== 4) continue;
       const x = safeInt(it[0]), y = safeInt(it[1]), z = safeInt(it[2]), id = safeInt(it[3]);
       if (id < 0 || id > 65535) continue;
       const key = `${x},${y},${z}`;
-      // B51 R3/R4：未启用对应模块的世界拒绝该模块的方块（批量路径逐格跳过）
-      // B56 R1：联动方块要求两个模块同时开（与单条路径同一判定）
-      if (isIndustryId(id) && !industryAllowedIn(id, this.extraContent)) continue;
-      if (isMagicId(id) && !(this.extraContent && this.extraContent.magic === true)) continue;
+      // Build 65 R8：与单条路径共用同一套准入校验（模块开关/漏斗上限/工业方块与网络上限），
+      // 被拒的格跳过并记下回滚，防止批量通道绕过单条上限。
+      const denied = this._placementDenied(dim, blocks, key, x, y, z, id);
+      if (denied) {
+        if (!rollback) rollback = [];
+        rollback.push([x, y, z, blocks.has(key) ? blocks.get(key) : 0]);
+        deniedKinds.add(denied);
+        continue;
+      }
       // 与单条路径同义：显式保留空气值，容器内容另行清理。
       blocks.set(key, id);
       if (id === 0) {
@@ -1547,6 +1578,15 @@ export class Room {
       if (prevIndustry && !isIndustryId(id)) this.dropIndustryAt(dim, key);
       if (!isFurnaceId(id)) this.dropFurnaceAt(dim, key); // B36 F-2：熔炉消失 → 清账本 + 散落
       changes.push([x, y, z, id]);
+    }
+    if (rollback) {
+      for (const [x, y, z, prevId] of rollback) {
+        this.sendTo(player, MSG.BLOCK_CHANGE, { x, y, z, id: prevId, by: 0, d: dim });
+      }
+      for (const kind of deniedKinds) {
+        const text = this._denialChatText(kind);
+        if (text) this.sendTo(player, MSG.CHAT, { from: '系统', fromId: 0, text });
+      }
     }
     if (!changes.length) return;
     this.broadcastDim(MSG.BLOCK_CHANGE_BATCH, { list: changes, by: player.id, d: dim }, dim, player.id);
@@ -2325,8 +2365,17 @@ export class Room {
       // 方块已不在这一格 → 条目作废（内容散落由方块改动路径处理过）
       for (const [key, st] of [...states]) {
         const kind = idx.get(key);
-        if (!kind) { states.delete(key); this._industrySig.delete(`${dim}|${key}`); dirty = true; }
-        else if (st.kind !== kind) { states.delete(key); this._industrySig.delete(`${dim}|${key}`); dirty = true; }
+        if (!kind) {
+          states.delete(key);
+          this._industrySig.delete(`${dim}|${key}`);
+          this._industrySyncAt.delete(`${dim}|${key}`);
+          dirty = true;
+        } else if (st.kind !== kind) {
+          states.delete(key);
+          this._industrySig.delete(`${dim}|${key}`);
+          this._industrySyncAt.delete(`${dim}|${key}`);
+          dirty = true;
+        }
       }
       if (!states.size) continue;
       // B56 R1：把世界清单交给 tick——联动机器（压印机）在缺任一模块时不产不耗

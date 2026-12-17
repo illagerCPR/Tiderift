@@ -60,8 +60,14 @@ const RATE_LIMITS_MAX = 100000;
 // 字符串配置的最大长度（如管理口令）
 const STRING_MAX = { adminToken: 64 };
 
-// 房间名/玩家昵称映射表的清洗上限
-const ROOM_MAP_LIMITS = { maxRooms: 32, maxNames: 16, roomNameMax: 32, playerNameMax: 16 };
+// 房间名/玩家昵称映射表的清洗上限（房间名上限与 index.mjs ROOM_NAME_MAX 对齐为 40，
+// 否则 33~40 字符房间永远匹配不到白名单/op/开关条目）
+const ROOM_MAP_LIMITS = { maxRooms: 32, maxNames: 16, roomNameMax: 40, playerNameMax: 16 };
+
+// 映射表保留键防护：房间名来自外部输入，__proto__/constructor/prototype 不能作为自有键写入普通对象
+export function isSafeRoomNameKey(room) {
+  return typeof room === 'string' && room.length > 0 && room !== '__proto__' && room !== 'constructor' && room !== 'prototype';
+}
 
 // 校验管理账号数组（阶段10/11）：≤10 项，每项 {token 1..64, label ≤24, expires 0..2100年, role}；
 // role 仅认 'viewer'（只读），其余一律归一为 'op'（含缺省/旧配置，向后兼容）；非法整体丢弃
@@ -88,14 +94,14 @@ export function sanitizeRoomNameMap(raw) {
   for (const [rawRoom, rawNames] of Object.entries(raw)) {
     if (rooms >= ROOM_MAP_LIMITS.maxRooms) break;
     const room = String(rawRoom || '').trim().slice(0, ROOM_MAP_LIMITS.roomNameMax);
-    if (!room || !Array.isArray(rawNames)) continue;
+    if (!isSafeRoomNameKey(room) || !Array.isArray(rawNames)) continue;
     const names = [];
     for (const v of rawNames) {
       const s = String(v || '').trim().slice(0, ROOM_MAP_LIMITS.playerNameMax);
       if (s && !names.includes(s)) names.push(s);
       if (names.length >= ROOM_MAP_LIMITS.maxNames) break;
     }
-    out[room] = names;
+    Object.defineProperty(out, room, { value: names, enumerable: true, writable: true, configurable: true });
     rooms++;
   }
   return out;
@@ -110,11 +116,11 @@ export function sanitizeRoomSettings(raw) {
   for (const [rawRoom, rawVal] of Object.entries(raw)) {
     if (rooms >= ROOM_MAP_LIMITS.maxRooms) break;
     const room = String(rawRoom || '').trim().slice(0, ROOM_MAP_LIMITS.roomNameMax);
-    if (!room || !rawVal || typeof rawVal !== 'object' || Array.isArray(rawVal)) continue;
-    out[room] = {
+    if (!isSafeRoomNameKey(room) || !rawVal || typeof rawVal !== 'object' || Array.isArray(rawVal)) continue;
+    Object.defineProperty(out, room, { value: {
       pvp: typeof rawVal.pvp === 'boolean' ? rawVal.pvp : true,
       mobs: typeof rawVal.mobs === 'boolean' ? rawVal.mobs : true,
-    };
+    }, enumerable: true, writable: true, configurable: true });
     rooms++;
   }
   return out;
