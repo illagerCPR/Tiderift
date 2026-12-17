@@ -32,7 +32,7 @@ npm install --prefix server ws # 联机服务器依赖
 | `./start.sh start` / `.\start.cmd start` | 起 Vite 开发服务器（<http://127.0.0.1:5173>） |
 | `./start.sh server` / `.\start.cmd server` | 起联机服务器（`ws://0.0.0.0:3001/ws`） |
 | `npm run build` | 生产构建（`dist/`） |
-| `npm test` | 一键回归 = `./server/run-all-tests.sh`（需 bash，跑前 3001 端口须空闲） |
+| `npm test` | 一键回归 = `./server/tests/run-all-tests.sh`（需 bash，跑前 3001 端口须空闲） |
 | `node --check <file>` | 单文件语法检查（没有 lint / typecheck，这是最低门槛） |
 
 **提交前至少做到**：改动的每个 `.js` / `.mjs` 都过 `node --check`，跑一遍 `npm test`；
@@ -59,11 +59,11 @@ npm install --prefix server ws # 联机服务器依赖
 
 ## 4. 测试约定
 
-- 两侧各只有**一份** runner 框架：`tests/harness.mjs`（纯 node 套件）与 `server/test-lib.mjs`（联机套件）。
+- 两侧各只有**一份** runner 框架：`tests/harness.mjs`（纯 node 套件）与 `server/tests/test-lib.mjs`（联机套件）。
   套件里禁止再写 runner 样板、禁止 `process.exit`（`tests/framework-guard.mjs` 会静态拦下）。
-- 新增纯 node 套件 = 新建 `tests/<名字>.mjs` + import `./harness.mjs` + 在 `server/run-all-tests.sh`
-  的 `PURE_NODE_SUITES` 数组加一行；新增联机套件 = `server/test-<名字>.mjs` + 在脚本的 server 侧清单加一项。
-- 共享的环境模块（`tests/lib/*.mjs`）放子目录——`framework-guard` 单层扫描 `tests/` 顶层，放顶层会被当成套件。
+- 新增纯 node 套件 = 新建 `tests/<名字>.mjs` + import `./harness.mjs` + 在 `server/tests/run-all-tests.sh`
+  的 `PURE_NODE_SUITES` 数组加一行；新增 server 套件 = `server/tests/test-<名字>.mjs` + import `./test-lib.mjs` + 在脚本的 `SERVER_PURE_SUITES`（纯 node）或 `SERVER_LIVE_SUITES`（需 3001）清单加一项。
+- 共享的环境模块放子目录——`framework-guard` 单层扫描 `tests/` 与 `server/tests/` 顶层，放顶层会被当成套件；server 测试需要的 server 根路径/配置路径统一从 `server/tests/lib/server-paths.mjs` 取。
 - `tests/` 顶层已按主题合并为 10 个领域套件（`worldgen`/`endgame`/`rendering`/`player-animation`/`player-world`/`content`/`gameplay-systems`/`extra-content`/`ui`/`net-tooling`）+ 6 个独立元/行为套件。新增断言优先追加到对应主题套件的 `// ── <case> ──` 分节；会改 `globalThis` 的段落要包在 `isolated()`（`tests/lib/isolate.mjs`）里，避免污染同文件后续段落。
 - **回归网优先于人工点检**：能断言的行为写成断言；视觉类改动至少留一条「旧写法必须变红」的负控或源码绊线。
 - 语言包改动必须让 `node tests/i18n-parity.mjs` 全绿（键集、占位符、动态键表三重校验）。
@@ -134,7 +134,7 @@ fix(render): apply shadows only to front-lit faces (B61)
 1. 从 `master` 切分支：`feat/<短名>`、`fix/<短名>`、`docs/<短名>`。
 2. 一个 PR 只做一件事；PR 描述请填 [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md)
    里的清单（改了什么 / 怎么验证 / 影响面 / 是否动存档与协议）。
-3. 推送后 GitHub Actions 会跑 `ci.yml`：全量 `node --check` → `npm run build` → `./server/run-all-tests.sh`。
+3. 推送后 GitHub Actions 会跑 `ci.yml`：全量 `node --check` → `npm run build` → `./server/tests/run-all-tests.sh`。
    **CI 全绿**是合并前提；本地跑批前确认 3001 端口空闲。
 4. 合并策略为 squash 或 fast-forward 均可，但**进入 `master` 的每个提交标题都要符合第 5 节**——
    Release note 直接读 `master` 上的提交。

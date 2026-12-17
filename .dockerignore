@@ -20,8 +20,7 @@ docs
 # 服务器运行时数据（绝不进镜像）
 server/world
 server/config.json
-server/test-*.mjs
-server/run-all-tests.sh
+server/tests
 
 # 日志与本地缓存
 *.log

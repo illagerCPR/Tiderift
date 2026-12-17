@@ -29,7 +29,7 @@ npm test
 - [ ] 存档兼容：旧档可读，新档字段有回落
 - [ ] 联机协议：纯新增字段/消息（不升 `PROTOCOL_VERSION`）或已同步客户端与服务端
 - [ ] 新增文案已补齐 10 个语言包，`node tests/i18n-parity.mjs` 全绿
-- [ ] 新增回归套件已注册进 `server/run-all-tests.sh`
+- [ ] 新增回归套件已注册进 `server/tests/run-all-tests.sh`
 - [ ] 版本号 `src/version.js` 只在批次收尾时递增（本 PR 不是收尾批次则不动）
 - [ ] 没有把本地环境信息（内网地址、runner、镜像仓库等）写进仓库
 

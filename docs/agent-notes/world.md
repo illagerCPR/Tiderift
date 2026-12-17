@@ -5,7 +5,7 @@
 
 ## 一、结构生成总约定
 
-- **确定性不变量**：布局只由 (seed, 结构类型, 锚点 cell) 决定；`StructureManager` 布局求解与逐区块裁剪严格分离，任意端/任意区块顺序结果逐字节一致。回归：`structure-determinism`、`loot-determinism`、`cave-determinism`、`biome-determinism`、`dimension-determinism`（详见 `server/run-all-tests.sh`）。
+- **确定性不变量**：布局只由 (seed, 结构类型, 锚点 cell) 决定；`StructureManager` 布局求解与逐区块裁剪严格分离，任意端/任意区块顺序结果逐字节一致。回归：`structure-determinism`、`loot-determinism`、`cave-determinism`、`biome-determinism`、`dimension-determinism`（详见 `server/tests/run-all-tests.sh` 与 `tests/worldgen.mjs`）。
 - 新结构类型：`registerStructureType` 追加到 `src/world/structures/catalog.js` 尾部（追加顺序 = 绘制优先级）；solve 保持纯函数；def 带 `dims`（缺省任意维度）与独立 `salt`；`decorateChunk/recordsNear/recordsAround/ensureRecord/structureNameAt` 全部按 `generator.dimensionId` 过滤。改既有类型的选址参数会移动旧 seed 全服结构分布，发版说明需明示。
 - **结构缓存**：`recordsNear` 有 LRU（`maxCache=128`），周期性运行逻辑（村民生成、建筑名查询等）必须用 `recordsAround`（3×3 cell 按需求解）；`recordsNear` 只作近距一次性查询。`sm.chests`（容器惰性注册）与 `sm.steles` 是**只增不减、幂等**的 Map，不受 LRU 影响。
 - **选址门控**：别照搬 MC 直觉，改之前先跑 node 漏斗统计。村庄海拔窗 65–92、坡度 ≤8、`attempts: 6`、`probeR: [10,18]`；要塞环带锚点走 `anchorForCell`（3 点 seed 派生、半径 700–900，返回 null 即该 cell 无结构），海拔门 60–100，`hubY = min(surfaceY-26, minGround-9)`（minGround 取 ±40 步长 5 采样）；下界要塞聚类选取（见维度节）。

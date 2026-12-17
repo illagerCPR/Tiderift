@@ -11,7 +11,7 @@ await isolated(async () => {
 //   ② villagerTrades 同 tradeSeed 双次一致、结构合法（6 条、数量≥1、物品存在）
 //   ③ 村庄/要塞 solve 产出的 meta.chests：坐标处确有 chest 方块、表名合法
 //   ④ 两端独立求解同一区域 → StructureManager.chests 注册表完全一致（联机打开箱子内容一致的根基）
-// 用法：node tests/worldgen.mjs（CI 经 server/run-all-tests.sh 调用）
+// 用法：node tests/worldgen.mjs（CI 经 server/tests/run-all-tests.sh 调用）
 const { TerrainGenerator } = await import('../src/world/terrain.js');
 const { BlockRegistry } = await import('../src/core/BlockRegistry.js');
 const { ItemRegistry } = await import('../src/core/ItemRegistry.js');
@@ -138,7 +138,7 @@ await isolated(async () => {
 //   ② 洞穴存在且密度合理（地下空腔占比 2%-12%）
 //   ③ 保护规则：y<4 无空腔（基岩层）；水面列水下 5 格壳无直通空腔（防湖海倒灌）
 //   ④ 性能：含洞穴雕刻的单区块生成在预算内
-// 用法：node tests/worldgen.mjs（CI 经 server/run-all-tests.sh 调用）
+// 用法：node tests/worldgen.mjs（CI 经 server/tests/run-all-tests.sh 调用）
 const { TerrainGenerator } = await import('../src/world/terrain.js');
 const { Chunk } = await import('../src/core/Chunk.js');
 const { BlockRegistry } = await import('../src/core/BlockRegistry.js');
@@ -237,7 +237,7 @@ await isolated(async () => {
 //   ④ 高山海拔锚点：存在 >100 的峰顶列；高山均高显著高于平原
 //   ⑤ 相邻列连续性：非高山区域高度不突变（山脉陡峭属预期，单独放宽）
 //   ⑥ 扫描耗时预算
-// 用法：node tests/worldgen.mjs（CI 经 server/run-all-tests.sh 调用）
+// 用法：node tests/worldgen.mjs（CI 经 server/tests/run-all-tests.sh 调用）
 const { TerrainGenerator } = await import('../src/world/terrain.js');
 const { Biomes, BiomeConfig, BiomeNames } = await import('../src/world/biomes.js');
 const { Chunk } = await import('../src/core/Chunk.js');
@@ -433,7 +433,7 @@ await isolated(async () => {
 //   ② small 档位与无参构造 → getBiome 逐采样一致 + 区块字节一致（旧世界零变化锚点）
 //   ③ 群系斑块尺寸随档位单调放大（相邻 16 格同群系占比 small < medium < large < huge）
 //   ④ 采样与单区块生成耗时在预算内（频率缩放不引入可感知开销）
-// 用法：node tests/worldgen.mjs（CI 经 server/run-all-tests.sh 调用）
+// 用法：node tests/worldgen.mjs（CI 经 server/tests/run-all-tests.sh 调用）
 const { TerrainGenerator } = await import('../src/world/terrain.js');
 const { Chunk } = await import('../src/core/Chunk.js');
 const { BIOME_SCALES, DEFAULT_BIOME_SCALE, safeBiomeScale } = await import('../src/world/biomes.js');
@@ -531,7 +531,7 @@ await isolated(async () => {
 //   ④ 出生点确定性 + 落点安全（2 格空气 + 实心地板，重新生成区块验证）
 //   ⑤ 内容健全性：指定特征方块必须出现（下界：netherrack/lava/bedrock）
 //   ⑥ 单区块生成耗时预算
-// 用法：node tests/worldgen.mjs（CI 经 server/run-all-tests.sh 调用）
+// 用法：node tests/worldgen.mjs（CI 经 server/tests/run-all-tests.sh 调用）
 const { Chunk, CHUNK_HEIGHT } = await import('../src/core/Chunk.js');
 const { BlockRegistry } = await import('../src/core/BlockRegistry.js');
 const { DIMENSIONS } = await import('../src/core/dimensions.js');
@@ -3392,7 +3392,7 @@ await isolated(async () => {
 //   ② 区块生成顺序无关（正向 vs 逆序）→ 字节一致（跨区块裁剪正确性的根基）
 //   ③ 跨区块结构连续：测试平台横跨多个区块，逐列读回不断裂
 //   ④ 单区块生成耗时在预算内（结构扫描不拖垮区块管线）
-// 用法：node tests/worldgen.mjs（CI 经 server/run-all-tests.sh 调用）
+// 用法：node tests/worldgen.mjs（CI 经 server/tests/run-all-tests.sh 调用）
 const { TerrainGenerator } = await import('../src/world/terrain.js');
 const { Chunk } = await import('../src/core/Chunk.js');
 const { BlockRegistry } = await import('../src/core/BlockRegistry.js');

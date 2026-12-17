@@ -8,7 +8,7 @@ import { assert, fail, finish } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TESTS_FRAMEWORK = 'tests/harness.mjs';
-const SERVER_FRAMEWORK = 'server/test-lib.mjs';
+const SERVER_FRAMEWORK = 'server/tests/test-lib.mjs';
 
 const RUNNER_DEF = /function\s+(ok|assert|check|fail|pass)\s*\(/;
 const FAIL_BOILER = /console\.error\(\s*['"`]FAIL:/;
@@ -30,9 +30,9 @@ const sides = [
     min: 12,
   },
   {
-    label: 'server/',
+    label: 'server/tests/',
     framework: SERVER_FRAMEWORK,
-    files: listFiles('server', (f) => f.startsWith('test-') && f.endsWith('.mjs')),
+    files: listFiles('server/tests', (f) => f.startsWith('test-') && f.endsWith('.mjs')),
     importRe: /(?:from|import)\s*\(?\s*['"]\.\/test-lib\.mjs['"]/,
     min: 16,
   },

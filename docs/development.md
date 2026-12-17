@@ -9,7 +9,7 @@
 ## 环境要求
 
 - Node.js 18+（根与 `server/package.json` 的 `engines.node` 均为 `>=18`；开发与 CI 固定使用 `.nvmrc` 指定的 Node 26）。npm。
-- bash：`start.sh` 与 `server/run-all-tests.sh` 是 bash 脚本；Windows 原生 cmd/PowerShell 无 bash 时需在 Git Bash / WSL 执行（或 `bash server/run-all-tests.sh`）。
+- bash：`start.sh` 与 `server/tests/run-all-tests.sh` 是 bash 脚本；Windows 原生 cmd/PowerShell 无 bash 时需在 Git Bash / WSL 执行（或 `bash server/tests/run-all-tests.sh`）。
 - 浏览器验证工具：playwright-cli（可脚本化/读状态）与 agent-browser（可捕获指针锁、真实键鼠驱动 3D 世界）；二者都不是 CI 门槛，agent 驱动结果需人工复核。
 
 ## 安装依赖
@@ -37,7 +37,7 @@ npm install --prefix server ws   # 联机服务器依赖
 
 npm run build             # 生产构建（dist/）
 npm run preview           # 预览构建产物
-npm test                  # 一键回归（= ./server/run-all-tests.sh，需 bash，跑前 3001 空闲）
+npm test                  # 一键回归（= ./server/tests/run-all-tests.sh，需 bash，跑前 3001 空闲）
 node --check <file>       # 语法检查（唯一可自动化验证手段，无 lint / typecheck）
 ```
 
@@ -83,10 +83,12 @@ Tiderift/
 │   ├── ratelimit.js      # 令牌桶限速（热生效）
 │   ├── flow.js / furnace.js / industry.js / magic.js / stats.js / protocol.js
 │   ├── admin.html        # 管理面板（房间/玩家/配置/白名单/账号/统计/备份/遗迹）
-│   ├── client-sim.mjs    # 双端验证模拟客户端
-│   ├── test-*.mjs        # server 侧套件（清单以 run-all-tests.sh 为准）
-│   ├── test-lib.mjs      # server 侧唯一 runner 框架
-│   └── run-all-tests.sh  # 一键跑批（CI 同款入口）
+│   ├── client-sim.mjs    # 双端验证模拟客户端（不进运行镜像）
+│   └── tests/            # server 侧测试（全部测试代码集中于此）
+│       ├── test-*.mjs    # 各回归套件（清单以 run-all-tests.sh 为准）
+│       ├── test-lib.mjs  # server 侧唯一 runner 框架
+│       ├── lib/server-paths.mjs # 共享路径定位（SERVER_DIR/WORLD_DIR/CONFIG_PATH）
+│       └── run-all-tests.sh # 一键跑批（CI 同款入口）
 ├── tests/                # 纯 node 领域套件（10）+ 独立元/行为套件（6）+ harness.mjs + lib/{game-env,isolate}.mjs
 ├── docs/                 # 开发者文档（见下）
 ├── scripts/              # release-notes.mjs、gitlab-release.mjs
@@ -125,12 +127,12 @@ Tiderift/
 
 ## 回归测试与 CI
 
-- **唯一跑批入口**：`npm test` / `./server/run-all-tests.sh`（清状态→起服→`tests/` 纯 node 套件→server 套件→停服；任一失败退出 1；跑前须 3001 空闲；脚本前后清理测试世界/鉴权账号；**套件清单与计数以脚本输出为准**，文档不维护数字）。
-- **runner 唯一化**：`tests/harness.mjs`（`assert(name,cond,extra)` 累积、`ok(cond,msg)` fail-fast 默认静默、`configure({verbose:true})`、`finish(label)`）与 `server/test-lib.mjs`（`configure({style})`、socket 关闭态用 `finish({natural:true})` 走 process.exitCode）；套件禁止自写 runner 样板与 `process.exit`，`tests/framework-guard.mjs` 静态拦截并按单层扫描 `tests/` 顶层（共享模块放 `tests/lib/`，如 `game-env.mjs` / `isolate.mjs`）。
+- **唯一跑批入口**：`npm test` / `./server/tests/run-all-tests.sh`（`tests/` 纯 node 套件 → `server/tests/` 纯 node 套件 `SERVER_PURE_SUITES` → 清状态 → 起服 → 联机套件 `SERVER_LIVE_SUITES` → 停服；任一失败退出 1；跑前须 3001 空闲；脚本前后清理测试世界/鉴权账号；**套件清单与计数以脚本输出为准**，文档不维护数字）。
+- **runner 唯一化**：`tests/harness.mjs`（`assert(name,cond,extra)` 累积、`ok(cond,msg)` fail-fast 默认静默、`configure({verbose:true})`、`finish(label)`）与 `server/tests/test-lib.mjs`（`configure({style})`、socket 关闭态用 `finish({natural:true})` 走 process.exitCode）；套件禁止自写 runner 样板与 `process.exit`，`tests/framework-guard.mjs` 静态拦截并按单层扫描 `tests/` 与 `server/tests/` 顶层（共享模块放 `tests/lib/` 或 `server/tests/lib/`，如 `game-env.mjs` / `isolate.mjs` / `server-paths.mjs`）。
 - **tests/ 组织**：顶层按主题合并为 10 个领域套件（`worldgen` / `endgame` / `rendering` / `player-animation` / `player-world` / `content` / `gameplay-systems` / `extra-content` / `ui` / `net-tooling`），另保留 6 个独立/元套件（`framework-guard` / `version-pin` / `i18n-parity` / `leak-guards` / `game-behavior` / `ui-audio-smoke`）；合并套件内部每段包在 `isolated()`（`tests/lib/isolate.mjs`）中还原 `globalThis` 改动。
-- **新增断言/套件**：优先把断言追加到对应主题套件的分节（`// ── <case> ──`，需要隔离的段落包在 `isolated()`），不要再为每个批次新建碎片文件；只有全新子系统或需要独立进程隔离时才新建 `tests/<名>.mjs`（或 `server/test-<名>.mjs`）→ import 本侧框架 → 在 `server/run-all-tests.sh` 的 `PURE_NODE_SUITES` 数组（tests 侧）或 server for 循环清单加一行/一项。**只有这两个注册点**。
-- **套件覆盖**：server 侧（`test-mp/store/admin/stage5/stage6/stage10/stage11/dim/t5/idea2/profile/idea4/skinlog/hardening-*/flow/furnace/industry/magic/ruin/waymark/race/blueprint/journal/extra-matrix/stage12/blueprint` 等）；tests 侧（地形/结构/群系/洞穴/维度/loot/传送门/流体/蓝图/技能/动画/UI/存档转移/房间回放/i18n-parity/leak-guards/version-pin/net-message-guard/game-behavior 等）。`test-store` 等少量为纯 node 不需服务器；**test** 套件对 live 服务器非幂等，重复跑批前清 `server/world/` 与 `server/config.json`（脚本已处理）。
-- **CI（`.github/workflows/ci.yml`）**：push master / PR / 手动，在 `.nvmrc` Node 上 npm ci（前端与 server）→ 对 `src/`、`server/`、`tests/` 全量 `node --check` → `npm run build` → `./server/run-all-tests.sh`；不写死套件/断言数量。agent 驱动冒烟不进 CI。
+- **新增断言/套件**：优先把断言追加到对应主题套件的分节（`// ── <case> ──`，需要隔离的段落包在 `isolated()`），不要再为每个批次新建碎片文件；只有全新子系统或需要独立进程隔离时才新建 `tests/<名>.mjs`（或 `server/tests/test-<名>.mjs`）→ import 本侧框架 → 在 `server/tests/run-all-tests.sh` 的 `PURE_NODE_SUITES`（tests 侧）/ `SERVER_PURE_SUITES`（server 纯 node）/ `SERVER_LIVE_SUITES`（server 联机）对应数组加一项。**只有这些注册点**。
+- **套件覆盖**：server 侧（`server/tests/test-mp/store/admin/stage5/stage6/stage10/stage11/dim/t5/idea2/profile/idea4/skinlog/hardening-*/flow/furnace/industry/magic/ruin/waymark/race/blueprint/journal/extra-matrix/stage12/blueprint` 等；纯 node 与联机套件在脚本里分数组）；tests 侧（地形/结构/群系/洞穴/维度/loot/传送门/流体/蓝图/技能/动画/UI/存档转移/房间回放/i18n-parity/leak-guards/version-pin/net-message-guard/game-behavior 等）。server 侧 `test-store`、`test-hardening-store`、`test-blueprint`、`test-journal`、`test-waymark`、`test-race`、`test-ruin` 为纯 node 不需服务器；**联机**套件对 live 服务器非幂等，重复跑批前清 `server/world/` 与 `server/config.json`（脚本已处理）。
+- **CI（`.github/workflows/ci.yml`）**：push master / PR / 手动，在 `.nvmrc` Node 上 npm ci（前端与 server）→ 对 `src/`、`server/`、`tests/` 全量 `node --check` → `npm run build` → `./server/tests/run-all-tests.sh`；不写死套件/断言数量。agent 驱动冒烟不进 CI。
 
 ## 发布（tag 驱动）
 

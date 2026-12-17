@@ -36,8 +36,8 @@ assert('元断言非空扫（tests/ 下确有多份套件被扫到）', others.l
 assert('tests/ 下无第二处字面量版本钉值（BUILD === / VERSION_LABEL ===）', pinned.length === 0, pinned.join(' '));
 
 // ④ 本套件必须挂在跑批入口上（未注册的套件等于不存在）
-const runner = fs.readFileSync(path.join(HERE, '..', 'server', 'run-all-tests.sh'), 'utf8');
+const runner = fs.readFileSync(path.join(HERE, '..', 'server', 'tests', 'run-all-tests.sh'), 'utf8');
 const registered = /^\s*version-pin\s/m.test(runner);
 const unregistered = /^\s*version-pin\s/m.test(runner.replace(/^[ \t]*version-pin[ \t].*$/m, ''));
-assert('version-pin 已注册进 server/run-all-tests.sh（跑批清单）', registered && !unregistered);
+assert('version-pin 已注册进 server/tests/run-all-tests.sh（跑批清单）', registered && !unregistered);
 finish('version-pin');

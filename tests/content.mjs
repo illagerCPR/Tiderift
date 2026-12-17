@@ -708,7 +708,7 @@ for (const p of jsFiles) {
   if (readFileSync(p, 'utf-8').includes('block.icon || block.side || block.top')) legacyCount++;
 }
 ok(legacyCount === 1, `旧取纹链仅剩 BlockIcon 兜底一处（当前 ${legacyCount}）`);
-ok(/^\s*content\s/m.test(srcOf('../server/run-all-tests.sh')), 'run-all-tests.sh 已登记本套件（content）');
+ok(/^\s*content\s/m.test(srcOf('../server/tests/run-all-tests.sh')), 'run-all-tests.sh 已登记本套件（content）');
 });
 
 // ── build46-grass-path ────────────────────────────────────────────────────────

@@ -3,7 +3,7 @@
 // ② 占位符对齐：每个键的 {x} 占位符多重集 = 每个译文的多重集（防占位符丢失/改名）
 // ③ 覆盖审计（扩展审计）：静态 t('...') 键 ∪ 动态键表（群系名/碑文/lore/信标/分类标签）
 //    ⊆ 每个语言包的键集 —— 动态路径（t(table[key])）是静态扫描盲区，必须显式并集
-// 用法：node tests/i18n-parity.mjs（CI 经 server/run-all-tests.sh 调用）
+// 用法：node tests/i18n-parity.mjs（CI 经 server/tests/run-all-tests.sh 调用）
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
