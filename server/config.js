@@ -39,6 +39,7 @@ const DEFAULTS = {
     profile: 60,         // S6：profile_save（整档校验）
     skinFetch: 30,       // S7：/api/skin/ 按来源 IP 限频（每分钟次数）
     ruin: 120,           // B35 D：ruin_state/ruin_claim（每次解开或领取才发一条，低频）
+    misc: 300,           // R2：未归类 C2S 的兜底档（容器/熔炉/掉落/怪物事件等）
   },
 };
 
@@ -119,15 +120,16 @@ export function sanitizeRoomSettings(raw) {
   return out;
 }
 
-// Idea-4C：校验速率限制表（每分钟次数，0=不限制）；S6/S7 扩档为七项：
-// 连接级 chat/block/state/join/skin/profile + 皮肤代理 IP 级 skinFetch；B35 D 增 ruin（遗迹上报/领取）。
+// Idea-4C：校验速率限制表（每分钟次数，0=不限制）；现有九项：
+// 连接级 chat/block/state/join/skin/profile + 皮肤代理 IP 级 skinFetch + ruin（遗迹上报/领取）
+// + misc（R2：未归类 C2S 的兜底档）。
 // 缺省项回落当前值（applyConfig 传入 current）或默认值；非法数字忽略该项
 export function sanitizeRateLimits(raw, current = null) {
   const base = current || DEFAULTS.rateLimits;
   if (raw === undefined || raw === null) return { ...base };
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const out = {};
-  for (const key of ['chat', 'block', 'state', 'join', 'skin', 'profile', 'skinFetch', 'ruin']) {
+  for (const key of ['chat', 'block', 'state', 'join', 'skin', 'profile', 'skinFetch', 'ruin', 'misc']) {
     const src = raw[key] !== undefined ? raw[key] : base[key];
     const n = Number(src);
     out[key] = Number.isFinite(n) && n >= 0 && n <= RATE_LIMITS_MAX ? Math.round(n) : base[key];

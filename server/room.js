@@ -37,6 +37,10 @@ import {
 
 // B38 L3：队伍人数上限（加入时校验；op/配置不入库，保持会话级简单语义）
 const TEAM_LIMIT = 8;
+// R2：房间级资源上限——房内队伍总数、容器账本条目、掉落物账本条目（防止刷包把内存/快照打满）
+export const TEAM_ROOM_LIMIT = 64;
+export const CONTAINER_LIMIT = 1024;
+export const DROP_LIMIT = 1024;
 // S9：账本回放打包粒度（每块最多 512 格，形状与客户端 BLOCK_CHANGE_BATCH 消费一致）
 const REPLAY_CHUNK = 512;
 // S9：单连接发送缓冲背压阈值（超过则让出事件循环等排空，不丢账本项）
@@ -599,6 +603,40 @@ export class Room {
     return m;
   }
 
+  // 容器账本总条目（跨维度合计；上限检查用）
+  _containerTotal() {
+    let n = 0;
+    for (const m of this.dimensionContainers.values()) n += m.size;
+    return n;
+  }
+
+  // 掉落物账本写入：到上限时默认拒绝（客户端可刷的入口），evictOldest=true 供服务器自身散落
+  //（熔炉/工业/收割机产物）驱逐最旧一枚，避免正常产物被静默吞掉。
+  _addDrop(id, entry, evictOldest = false) {
+    if (this.drops.size >= DROP_LIMIT) {
+      if (!evictOldest) return false;
+      const oldestId = this.drops.keys().next().value;
+      const oldest = this.drops.get(oldestId);
+      this.drops.delete(oldestId);
+      if (oldest) this.broadcastDim(MSG.DROP_TAKEN, { id: oldestId, by: 0 }, oldest.dim || DEFAULT_DIMENSION);
+    }
+    this.drops.set(id, entry);
+    return true;
+  }
+
+  _spawnServerDrop(dim, x, y, z, name, count, data = null) {
+    const id = this.nextDropId++;
+    const entry = {
+      x, y, z, dim, spawnedAt: Date.now(),
+      name: String(name).slice(0, 32), count: Math.min(64, Math.max(1, safeInt(count, 1))),
+    };
+    const cleanData = sanitizeItemData(data);
+    if (cleanData) entry.data = cleanData;
+    if (!this._addDrop(id, entry, true)) return null;
+    this.broadcastDim(MSG.DROP_SPAWN, this.dropMessage(id, entry), dim);
+    return id;
+  }
+
   // 维度名合法性（只认注册表中 implemented 的维度；非法回退主世界）
   static safeDim(dim) {
     const d = DIMENSIONS[dim];
@@ -656,12 +694,14 @@ export class Room {
         if (!Array.isArray(entries)) { warnBadSnapshot(this.name, `维度 ${dim} 的容器账本非数组`); continue; }
         const m = this.dimBucket(this.dimensionContainers, Room.safeDim(dim));
         for (const [k, items] of safeEntries(entries)) {
+          if (this._containerTotal() >= CONTAINER_LIMIT) break;
           if (Array.isArray(items) && items.length === 27) m.set(k, items.map((s) => this.sanitizeStack(s)));
         }
       }
     } else {
       const m = this.dimBucket(this.dimensionContainers, DEFAULT_DIMENSION);
       for (const [k, items] of safeEntries(snap.containers)) {
+        if (this._containerTotal() >= CONTAINER_LIMIT) break;
         if (Array.isArray(items) && items.length === 27) m.set(k, items.map((s) => this.sanitizeStack(s)));
       }
     }
@@ -747,6 +787,7 @@ export class Room {
     for (const d of (Array.isArray(snap.drops) ? snap.drops : [])) {
       if (!d || typeof d.id !== 'number' || !d.name) continue;
       if (now - safeNum(d.spawnedAt, now) > ttl) continue; // 过期掉落物不恢复
+      if (this.drops.size >= DROP_LIMIT) break; // R2：快照超过账本上限时截断
       const data = sanitizeItemData(d.data);
       this.drops.set(d.id, {
         x: safeNum(d.x), y: safeNum(d.y), z: safeNum(d.z),
@@ -1784,6 +1825,10 @@ export class Room {
       });
       return;
     }
+    if (!containers.has(key) && this._containerTotal() >= CONTAINER_LIMIT) {
+      this.sendTo(player, MSG.CONTAINER_DENY, { x, y, z, d: dim, by: 0, items: new Array(27).fill(null) });
+      return;
+    }
     containers.set(key, items);
     this.broadcastDim(MSG.CONTAINER_SET, { x, y, z, items, by: player.id, d: dim }, dim, player.id);
     this.saveSoon();
@@ -1802,6 +1847,7 @@ export class Room {
     const containers = this.dimBucket(this.dimensionContainers, dim);
     let items = containers.get(key);
     if (!items) {
+      if (this._containerTotal() >= CONTAINER_LIMIT) return;
       items = new Array(27).fill(null);
       containers.set(key, items);
     }
@@ -1839,6 +1885,12 @@ export class Room {
     const containers = this.dimBucket(this.dimensionContainers, dim);
     let items = containers.get(key);
     if (!items) {
+      if (this._containerTotal() >= CONTAINER_LIMIT) {
+        // 账本已满：不建新容器，产物全部落地（绝不吞玩家收成）
+        for (const left of drops) this._spawnServerDrop(dim, x + 0.5, y + 0.5, z + 0.5, left.name, left.count, left.data);
+        this.saveSoon();
+        return;
+      }
       items = new Array(27).fill(null);
       containers.set(key, items);
     }
@@ -1846,10 +1898,7 @@ export class Room {
     this.broadcastDim(MSG.CONTAINER_SET, { x, y, z, items, by: player.id, d: dim }, dim);
     this._flowHot.set(`${dim}|${key}`, Date.now()); // 刚被机器写过：客户端旧视图不许覆盖
     for (const left of leftover) {
-      const did = this.nextDropId++;
-      const entry = { x: x + 0.5, y: y + 0.5, z: z + 0.5, name: left.name, count: left.count, dim, spawnedAt: Date.now() };
-      this.drops.set(did, entry);
-      this.broadcastDim(MSG.DROP_SPAWN, this.dropMessage(did, entry), dim);
+      this._spawnServerDrop(dim, x + 0.5, y + 0.5, z + 0.5, left.name, left.count, left.data);
     }
     this.saveSoon();
   }
@@ -1911,6 +1960,7 @@ export class Room {
           if (cur) return cur;
           // 只对「玩家放下过的容器方块」建账：未在方块账本里的位置（结构箱子/普通地形）不凭空造容器
           if (!isContainerId(blocks.has(k) ? blocks.get(k) : -1)) return null;
+          if (this._containerTotal() >= CONTAINER_LIMIT) return null;
           const items = new Array(27).fill(null);
           containers.set(k, items);
           return items;
@@ -2045,7 +2095,7 @@ export class Room {
       };
       const data = sanitizeItemData(s.data);
       if (data) entry.data = data;
-      this.drops.set(id, entry);
+      if (!this._addDrop(id, entry, true)) continue;
       this.broadcastDim(MSG.DROP_SPAWN, this.dropMessage(id, entry), dim);
       n++;
     }
@@ -2237,7 +2287,7 @@ export class Room {
         x: x + 0.5, y: y + 0.5, z: z + 0.5, dim, spawnedAt: Date.now(),
         name: String(it.name).slice(0, 32), count: Math.min(64, Math.max(1, it.count | 0)),
       };
-      this.drops.set(id, entry);
+      if (!this._addDrop(id, entry, true)) continue;
       this.broadcastDim(MSG.DROP_SPAWN, this.dropMessage(id, entry), dim);
       n++;
     }
@@ -2388,6 +2438,7 @@ export class Room {
     const count = Math.min(64, Math.max(1, safeInt(msg.count, 1)));
     const name = String(msg.name || '').slice(0, 32);
     if (!name) return;
+    if (this.drops.size >= DROP_LIMIT) return; // R2：掉落物账本封顶，防刷包打满内存/快照
     // Idea-2C：内容跟随物品（潜影盒），校验失败整体丢弃（视为普通掉落）
     const data = sanitizeItemData(msg.data);
     const id = this.nextDropId++;
@@ -2656,6 +2707,7 @@ export class Room {
     const drops = Array.isArray(msg.drops) ? msg.drops : [];
     let n = 0;
     for (let i = 0; i < drops.length && n < 64; i++) {
+      if (this.drops.size >= DROP_LIMIT) break; // R2：与 drop_spawn 共用房间级上限
       const d = drops[i] || {};
       const name = String(d.name || '').slice(0, 32);
       const count = Math.min(64, Math.max(1, safeInt(d.count, 1)));
@@ -2828,6 +2880,10 @@ export class Room {
     let team = this.teams.get(key);
     const created = !team;
     if (!team) {
+      if (this.teams.size >= TEAM_ROOM_LIMIT) {
+        this.sendTo(player, MSG.CHAT, { from: '系统', fromId: 0, text: `本房间队伍数量已达上限（${TEAM_ROOM_LIMIT} 支）` });
+        return;
+      }
       team = { leaderId: player.id, members: new Set() };
       this.teams.set(key, team);
     }

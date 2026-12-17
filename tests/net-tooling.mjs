@@ -881,4 +881,70 @@ const script = fs.readFileSync(path.join(ROOT, 'scripts/gitlab-release.mjs'), 'u
 }
 });
 
+// ── server-transport-hardening (Build 65 R2) ─────────────────────────────
+await isolated(async () => {
+  const { ok } = await import('./harness.mjs');
+  const { MSG, C2S_TYPES } = await import('../server/protocol.js');
+  const { tierOf, createConnectionLimiters, RATE_LIMIT_EXEMPT } = await import('../server/ratelimit.js');
+  const { sanitizeRateLimits } = await import('../server/config.js');
+  const { Room, DROP_LIMIT, CONTAINER_LIMIT, TEAM_ROOM_LIMIT } = await import('../server/room.js');
+
+  const exempt = new Set(RATE_LIMIT_EXEMPT);
+  const limiters = createConnectionLimiters({ rateLimits: {} });
+  const bad = [];
+  for (const t of C2S_TYPES) {
+    const tier = tierOf(t, MSG);
+    if (tier === null) {
+      if (!exempt.has(t)) bad.push(t + ':null');
+    } else if (!limiters[tier] || typeof limiters[tier].allow !== 'function') {
+      bad.push(t + ':' + tier);
+    }
+  }
+  ok(C2S_TYPES.length > 0 && C2S_TYPES.every((t) => typeof t === 'string'), 'C2S_TYPES 是字符串数组');
+  ok(bad.length === 0, '所有 C2S 协议消息都归类到限速档或显式豁免' + (bad.length ? ' / ' + bad.join(',') : ''));
+  ok(tierOf('totally_unknown', MSG) === 'misc', '未归类/未知消息落入 misc 兜底档');
+  ok(tierOf(MSG.PING, MSG) === null && tierOf(MSG.PONG, MSG) === null &&
+    tierOf(MSG.HELLO, MSG) === null && tierOf(MSG.WORLD_READY, MSG) === null, '握手/心跳/恢复握手显式豁免');
+  ok(tierOf(MSG.CONTAINER_SET, MSG) === 'misc' && tierOf(MSG.FURNACE_SET, MSG) === 'misc' &&
+    tierOf(MSG.DROP_SPAWN, MSG) === 'misc', '容器/熔炉/掉落等原先漏网消息归入 misc');
+  const defaults = sanitizeRateLimits(null);
+  ok(defaults.misc === 300, '默认配置收录 misc 300');
+  const fresh = createConnectionLimiters({ rateLimits: {} });
+  let allowed = 0;
+  const now = Date.now();
+  for (let i = 0; i < 310; i++) if (fresh.misc.allow(now)) allowed++;
+  ok(allowed === 300, 'misc 兜底额度 300 次/分钟（config 未收录也生效）');
+
+  const origLog = console.log;
+  const room = new Room('r2-drops', null, { dropTtlMs: 300000 });
+  const fakePlayer = { id: 1, name: 'A', ws: { readyState: 1, send() {} }, dim: 'overworld' };
+  console.log = () => {};
+  try {
+    for (let i = 0; i < DROP_LIMIT + 5; i++) {
+      room.onDropSpawn(fakePlayer, { x: 1, y: 64, z: 1, name: 'stone', count: 1 });
+    }
+  } finally { console.log = origLog; }
+  ok(room.drops.size === DROP_LIMIT, `drop_spawn 在房间掉落账本上限 ${DROP_LIMIT} 处封顶（实测 ${room.drops.size}）`);
+  const extraId = room.nextDropId++;
+  ok(room._addDrop(extraId, { x: 0, y: 64, z: 0, name: 'coal', count: 1, dim: 'overworld', spawnedAt: Date.now() }, true) === true &&
+    room.drops.size === DROP_LIMIT, '服务器散落驱逐最旧一枚并保持上限（不吞新产物）');
+
+  const cRoom = new Room('r2-containers', null, {});
+  let denies = 0;
+  const cPlayer = { id: 2, name: 'B', ws: { readyState: 1, send(payload) { if (String(payload).includes('container_deny')) denies++; } }, dim: 'overworld' };
+  const empty = new Array(27).fill(null);
+  for (let i = 0; i < CONTAINER_LIMIT + 3; i++) cRoom.onContainerSet(cPlayer, { x: i, y: 64, z: 0, items: empty });
+  ok(cRoom._containerTotal() === CONTAINER_LIMIT, `容器账本跨维度合计封顶 ${CONTAINER_LIMIT}`);
+  ok(denies === 3, `超出上限的容器写入被拒并回 container_deny（实测 ${denies}）`);
+
+  const tRoom = new Room('r2-teams', null, {});
+  console.log = () => {};
+  try {
+    for (let i = 0; i < TEAM_ROOM_LIMIT + 2; i++) {
+      tRoom.onTeamJoin({ id: 100 + i, name: 'P' + i, ws: { readyState: 0 }, dim: 'overworld' }, { team: 't' + i });
+    }
+  } finally { console.log = origLog; }
+  ok(tRoom.teams.size === TEAM_ROOM_LIMIT, `房间队伍总数封顶 ${TEAM_ROOM_LIMIT}`);
+});
+
 finish('net-tooling');

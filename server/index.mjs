@@ -841,7 +841,14 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-const wss = new WebSocketServer({ server, path: '/ws' });
+// R2：WS 传输层硬上限——单帧 1 MiB（C2S 合法包远小于此）、总连接数 256、
+// 未握手连接单帧 4 KiB / 最多 8 帧（防匿名大包与垃圾帧解析）。
+const WS_MAX_PAYLOAD = 1024 * 1024;
+const WS_MAX_CONNECTIONS = 256;
+const PRE_HELLO_MAX_BYTES = 4096;
+const PRE_HELLO_MAX_FRAMES = 8;
+const WS_MAX_BAD_FRAMES = 20;
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: WS_MAX_PAYLOAD });
 
 // 掉落物过期清理：所有房间每 10s 扫一次，过期的广播 drop_taken
 const dropSweep = setInterval(() => { for (const r of rooms.values()) r.expireDrops(); }, 10000);
@@ -975,8 +982,16 @@ function heartbeatDelay() {
 
 wss.on('connection', (ws, req) => {
   const addr = req.socket.remoteAddress;
+  ws.on('error', () => {});
+  if (wss.clients.size > WS_MAX_CONNECTIONS) {
+    console.log(`[拒绝] 连接数已达上限 ${WS_MAX_CONNECTIONS}: ${addr}`);
+    try { ws.close(1013, '服务器连接数已满'); } catch {}
+    return;
+  }
   console.log(`[+] 连接: ${addr}`);
   let player = null; // { id, ws, name, room? }；创建/加入房间后才进入某房间
+  let preHelloFrames = 0;
+  let badFrames = 0;
 
   let alive = true;
   let lastPingAt = Date.now();
@@ -990,11 +1005,25 @@ wss.on('connection', (ws, req) => {
   }, HEARTBEAT_POLL_MS);
 
   ws.on('message', (raw) => {
+    try {
+    const rawLen = (raw && raw.length) || 0;
     // B38 L2：入向流量先记再解析——畸形包同样占用带宽，不该从统计里漏掉
-    if (player && player.room) roomStats.add(player.room.name, { inMsgs: 1, inBytes: (raw && raw.length) || 0 });
+    if (player && player.room) roomStats.add(player.room.name, { inMsgs: 1, inBytes: rawLen });
+    // 未握手的连接：先限帧长与帧数再解析，匿名连接不能靠大包/垃圾帧消耗解析与带宽
+    if (!player) {
+      if (rawLen > PRE_HELLO_MAX_BYTES) { try { ws.close(1009, '握手消息过大'); } catch {} return; }
+      if (++preHelloFrames > PRE_HELLO_MAX_FRAMES) { try { ws.close(1008, '握手消息过多'); } catch {} return; }
+    }
     let msg;
-    try { msg = JSON.parse(raw.toString()); } catch { return; }
-    if (!msg || typeof msg.t !== 'string') return;
+    try { msg = JSON.parse(raw.toString()); } catch {
+      if (player && ++badFrames > WS_MAX_BAD_FRAMES) { try { ws.close(1008, '消息格式错误'); } catch {} }
+      return;
+    }
+    if (!msg || typeof msg.t !== 'string') {
+      if (player && ++badFrames > WS_MAX_BAD_FRAMES) { try { ws.close(1008, '消息格式错误'); } catch {} }
+      return;
+    }
+    badFrames = 0;
 
     // 心跳 pong：任何连接的 pong 都刷新存活（浏览器端 NetworkManager 自动回复）
     if (msg.t === MSG.PONG) { alive = true; return; }
@@ -1074,6 +1103,10 @@ wss.on('connection', (ws, req) => {
       if (process.env.DEBUG) console.log(`[msg] ${msg.t} from id=${player.id}`);
       if (player.room) player.room.handle(player, msg);
     }
+    } catch (err) {
+      console.error(`[消息] 处理异常: ${(err && err.stack) || err}`);
+      logAdmin('ws-message', `处理异常: ${(err && err.message) || err}`);
+    }
   });
 
   ws.on('close', () => {
@@ -1081,7 +1114,6 @@ wss.on('connection', (ws, req) => {
     if (player && player.room) player.room.removePlayer(player.id);
     console.log(`[-] 断开: ${addr}`);
   });
-  ws.on('error', () => {});
 });
 
 server.listen(PORT, HOST, () => {

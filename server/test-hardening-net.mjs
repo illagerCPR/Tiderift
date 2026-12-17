@@ -267,13 +267,63 @@ console.log('服务器加固（网络层）回归 ================');
   assert('丢包上报遍历 dropped 全部键', srv.includes('for (const k of Object.keys(d))'));
   assert('世界账本 1s 强刷扫描已接线', srv.includes('const worldFlushSweep = setInterval(') && srv.includes('clearInterval(worldFlushSweep)'));
   assert('心跳定时器随连接关闭清理', srv.includes('clearTimeout(hbTimer)'));
+  assert('WS 传输层上限在位（maxPayload/总连接/未握手帧守卫）',
+    srv.includes('maxPayload: WS_MAX_PAYLOAD') && srv.includes('WS_MAX_CONNECTIONS = 256') &&
+    srv.includes('PRE_HELLO_MAX_BYTES = 4096') && srv.includes('PRE_HELLO_MAX_FRAMES = 8'));
+  assert('消息处理主体有异常兜底（不让单条坏消息逃成全局未捕获）', srv.includes("logAdmin('ws-message',"));
 
   const rl = fs.readFileSync(path.join(DIR, 'ratelimit.js'), 'utf8');
   assert('join 档覆盖 CREATE/JOIN/SWITCH_ROOM', /MSG\.CREATE_ROOM \|\| msgType === MSG\.JOIN_ROOM \|\| msgType === MSG\.SWITCH_ROOM/.test(rl));
   assert('skin/profile 档已接入 tierOf 与连接限速器组', rl.includes("return 'skin'") && rl.includes("return 'profile'") && rl.includes('join: new RateLimiter') && rl.includes('skin: new RateLimiter') && rl.includes('profile: new RateLimiter'));
   const cfgSrc = fs.readFileSync(path.join(DIR, 'config.js'), 'utf8');
   assert('默认限速四档齐备（join30/skin30/profile60/skinFetch30）', /join: 30,/.test(cfgSrc) && /skin: 30,/.test(cfgSrc) && /profile: 60,/.test(cfgSrc) && /skinFetch: 30,/.test(cfgSrc));
-  assert('sanitizeRateLimits 键集含新档', cfgSrc.includes("['chat', 'block', 'state', 'join', 'skin', 'profile', 'skinFetch', 'ruin']"));
+  assert('sanitizeRateLimits 键集含新档', cfgSrc.includes("['chat', 'block', 'state', 'join', 'skin', 'profile', 'skinFetch', 'ruin', 'misc']"));
+  assert('默认限速收录 misc 兜底档（300/min）', /misc: 300,/.test(cfgSrc));
+}
+
+// --- 用例 7：R2 WS 传输层上限（大包/未握手垃圾帧/默认 misc 限速） ---
+{
+  console.log('[7] R2：WS 传输层上限');
+  // (a) 未握手连接发送 >4KB 帧：在 JSON.parse 前关闭连接
+  const bigPre = open();
+  await opened(bigPre);
+  bigPre.ws.send('x'.repeat(8192));
+  assert('HELLO 前超长帧 → 连接被关闭', await waitClosed(bigPre, 3000));
+
+  // (b) 未握手连接连续发 9 个非 HELLO 帧：超过 8 帧上限即关闭
+  const flood = open();
+  await opened(flood);
+  for (let i = 0; i < 9; i++) flood.ws.send(JSON.stringify({ t: 'not_hello', i }));
+  assert('HELLO 前垃圾帧超过 8 个 → 连接被关闭', await waitClosed(flood, 3000));
+
+  // (c) 已握手连接发送超过 maxPayload 的帧：底层关闭连接
+  const oversized = await handshake('wsbig' + tag, PROTOCOL_VERSION);
+  oversized.ws.send('x'.repeat(1024 * 1024 + 1024));
+  assert('超过 maxPayload 的帧 → 连接被关闭', await waitClosed(oversized, 5000));
+
+  // (d) 未归类消息走 misc 兜底档（默认 300/min），超过后 dropped.misc 增长
+  const room = 'hard-net-misc-' + tag;
+  const p = await handshake('misc' + tag, PROTOCOL_VERSION);
+  send(p, 'create_room', { room, seed: 919, mode: 'survival' });
+  const wi = await waitFor(p, (m) => m.t === 'world_info' && m.room === room, 3000);
+  assert('misc 限速用例前置：建房成功', !!wi, 'room=' + (wi && wi.room));
+  for (let i = 0; i < 320; i++) send(p, 'totally_unknown', { i });
+  await sleep(600);
+  const st = await api('GET', '/api/status');
+  const ri = (st.data.rooms || []).find((r) => r.name === room);
+  const me = ri && (ri.players || []).find((pl) => pl.name === 'misc' + tag);
+  assert('未归类 C2S 消息被 misc 档限速（dropped.misc > 0）',
+    !!(me && me.dropped && me.dropped.misc > 0), JSON.stringify((me && me.dropped) || {}));
+  // 心跳豁免：misc 桶耗尽后 PING 仍回 PONG
+  send(p, 'ping', { seq: 2468, ts: 1 });
+  const pong = await waitFor(p, (m) => m.t === 'pong' && m.seq === 2468, 1500);
+  assert('misc 桶耗尽后 PING 仍豁免', !!pong);
+  // 拒绝/限速之后新连接仍可正常握手（服务进程存活）
+  const ok = await handshake('after-limit' + tag, PROTOCOL_VERSION);
+  assert('传输层拒绝后服务仍可正常握手', !!ok.id);
+  ok.ws.close(); p.ws.close();
+  await sleep(200);
+  assert('清理一次性房间', (await rmRoom(room)).status === 200);
 }
 
 // 皮肤 IP 令牌桶是跨套件共享的进程内状态：留足补充时间，避免后续套件（test-skinlog）连吃 429

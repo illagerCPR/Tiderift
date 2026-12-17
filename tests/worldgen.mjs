@@ -2954,7 +2954,8 @@ ok(BlockRegistry.getNameById(99999) === null, 'getNameById 未注册 id 返回 n
   ok(game.includes("if (e.code === 'F6')") && game.includes('!this.networkMode) SaveSystem.save(this)'),
     'F6 手动保存（原 F5 功能挪位）');
   ok((game.match(/e\.code === 'F6'/g) || []).length >= 2, 'F6 保存分支 + editable 放行 F6');
-  ok(game.includes('this.player.viewMode = 0; // Build 20 ⑤'), 'start 复位视角（跨存档共享 Player）');
+  ok(game.includes('this.player.resetForWorld()') && srcOf('../src/player/Player.js').includes('this.viewMode = 0;'),
+    'start 复位视角（跨存档共享 Player：统一走 Player.resetForWorld）');
   ok(game.includes('this.playerModel.update(0, this.player, false, false)'), 'start/回菜单隐藏第三人称模型');
   ok(game.includes('new LocalPlayerModel(this.renderer.scene, this)'), '本地玩家模型挂场景');
   ok(game.includes('this.player.updateCamera(this.world)'), 'updateCamera 传入 world（遮挡裁剪）');
