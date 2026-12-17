@@ -947,4 +947,70 @@ await isolated(async () => {
   ok(tRoom.teams.size === TEAM_ROOM_LIMIT, `房间队伍总数封顶 ${TEAM_ROOM_LIMIT}`);
 });
 
+// ── auth-and-state-authority (Build 65 R3) ───────────────────────────────
+await isolated(async () => {
+  const { ok } = await import('./harness.mjs');
+  const { Room } = await import('../server/room.js');
+  const { applyExpiredSelfService, EXPIRED_RENEW_MAX_SECONDS } = await import('../server/config.js');
+
+  const now = Math.floor(Date.now() / 1000);
+  const cur = {
+    adminAccounts: [
+      { token: 'd', label: 'default', expires: now - 60, role: 'op' },
+      { token: 'v', label: 'v', expires: now - 60, role: 'viewer' },
+    ],
+    adminToken: 'd', adminTokenExpires: now - 60,
+  };
+  const accD = cur.adminAccounts[0];
+  const accV = cur.adminAccounts[1];
+  let r = applyExpiredSelfService(cur, { adminTokenExpires: now + 600 }, accD);
+  ok(r.ok && r.action === 'renew' && r.config.adminAccounts[0].expires === now + 600 &&
+    r.config.adminAccounts[1].expires === now - 60, 'default 过期账号可续期自身且不改其他账号');
+  r = applyExpiredSelfService(cur, { adminTokenExpires: now + EXPIRED_RENEW_MAX_SECONDS + 1 }, accD);
+  ok(!r.ok, 'default 续期超过 24h 上限被拒');
+  r = applyExpiredSelfService(cur, { adminTokenExpires: 0 }, accD);
+  ok(!r.ok, 'default 过期时不能续成永不过期');
+  r = applyExpiredSelfService(cur, { adminToken: '', adminTokenExpires: 0 }, accD);
+  ok(r.ok && r.action === 'revoke' && r.config.adminAccounts.length === 1 &&
+    r.config.adminAccounts[0].token === 'v', 'default 过期可注销自身（保留其他账号）');
+  r = applyExpiredSelfService(cur, { adminToken: 'new-default', adminTokenExpires: now + 600 }, accD);
+  ok(r.ok && r.config.adminAccounts[0].token === 'new-default' && r.config.adminToken === 'new-default',
+    'default 过期可在上限内换口令并续期自身');
+  r = applyExpiredSelfService(cur, { adminToken: 'hijack', adminTokenExpires: now + 600 }, accV);
+  ok(!r.ok, '非 default 过期账号不能借 adminToken 改 default 账号');
+  r = applyExpiredSelfService(cur, { adminAccounts: [
+    { ...accD, expires: now + 600 },
+    { ...accV, role: 'op', expires: now + 600 },
+  ] }, accV);
+  ok(!r.ok, '过期账号不能借 adminAccounts 提权');
+  r = applyExpiredSelfService(cur, { adminToken: 'hijack', adminTokenExpires: now + 600 }, { token: 'missing', label: 'default' });
+  ok(!r.ok, '不存在的账号不可自助续期');
+
+  const room = new Room('r3-state', null, {});
+  room.hostId = 1;
+  const host = { id: 1, name: 'Host', dim: 'overworld', ws: { readyState: 0 }, pos: { x: 0, y: 64, z: 0 } };
+  const guest = { id: 2, name: 'Guest', dim: 'aether', ws: { readyState: 0 }, pos: { x: 0, y: 64, z: 0 } };
+  room.players.set(1, host);
+  room.players.set(2, guest);
+  room.onAetherState(guest, { dusk: true });
+  ok(room.aetherDusk === false, '非 op 不能触发天域复潮');
+  room.onAetherState(host, { dusk: true });
+  ok(room.aetherDusk === false, 'host 不在天域时不能触发复潮');
+  host.dim = 'aether';
+  room.onAetherState(host, { dusk: true });
+  ok(room.aetherDusk === true, 'host 在天域可触发复潮');
+  room.onFinaleState(guest, { offered: true, x: 1, y: 2, z: 3 });
+  ok(room.finaleOffered === false, '非 op 不能推进终局');
+  room.onFinaleState(host, { offered: true, x: 1.5, y: 2, z: 3 });
+  ok(room.finaleOffered === false, '候潮坐标须为合法整数');
+  room.onFinaleState(host, { offered: true, x: 1, y: 2, z: 3 });
+  ok(room.finaleOffered === true && room.finalePos?.x === 1, 'host 在天域可献证候潮');
+  host.dim = 'overworld';
+  room.onFinaleState(host, { done: true });
+  ok(room.finaleDone === false, '不在末地不能听潮');
+  host.dim = 'end';
+  room.onFinaleState(host, { done: true });
+  ok(room.finaleDone === true, 'host 在末地且已候潮可完成听潮');
+});
+
 finish('net-tooling');

@@ -155,6 +155,62 @@ console.log('阶段 6 服务器回归 ================');
   assert('关闭鉴权后无口令恢复访问', restored.status === 200);
 }
 
+// --- 用例 4：过期口令只能续期/注销自身（Build 65 R3） ---
+{
+  console.log('[4] 过期口令自助续期边界');
+  const now = Math.floor(Date.now() / 1000);
+  const baseAccounts = [
+    { token: 'r3expOp', label: 'exp-op', expires: now - 60, role: 'op' },
+    { token: 'r3expView', label: 'exp-view', expires: now - 60, role: 'viewer' },
+    { token: 'r3liveOp', label: 'live-op', expires: now + 3600, role: 'op' },
+  ];
+  const postCfg = async (token, body) => {
+    const r = await fetch(API + '/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+      body: JSON.stringify(body),
+    });
+    return { status: r.status, body: await r.json().catch(() => ({})) };
+  };
+  const seeded = await postCfg(null, { adminAccounts: baseAccounts });
+  assert('前置：种植含过期账号的多账号配置', seeded.status === 200 && (seeded.body.config.adminAccounts || []).length === 3);
+
+  const mint = await postCfg('r3expOp', { adminAccounts: [{ token: 'r3hacked', label: 'hacked', expires: 0, role: 'op' }] });
+  assert('过期 op 不能整体替换 adminAccounts 铸造新账号', mint.status === 403, `status=${mint.status}`);
+  const addOne = await postCfg('r3expOp', { adminAccounts: [...baseAccounts.map((a) => ({ ...a })), { token: 'r3new', label: 'new-op', expires: 0, role: 'op' }] });
+  assert('过期 op 不能在 adminAccounts 中新增账号', addOne.status === 403, `status=${addOne.status}`);
+
+  const escalate = await postCfg('r3expView', { adminAccounts: [
+    { token: 'r3expOp', label: 'exp-op', expires: now - 60, role: 'op' },
+    { token: 'r3expView', label: 'exp-view', expires: now + 600, role: 'op' },
+    { token: 'r3liveOp', label: 'live-op', expires: now + 3600, role: 'op' },
+  ] });
+  assert('过期 viewer 不能通过 adminAccounts 改角色提权', escalate.status === 403, `status=${escalate.status}`);
+  const legacyEscalate = await postCfg('r3expView', { adminToken: 'r3newdefault', adminTokenExpires: now + 600 });
+  assert('过期 viewer 不能借 adminToken 篡改 default 账号', legacyEscalate.status === 403, `status=${legacyEscalate.status}`);
+
+  const renewOwnBase = baseAccounts.map((a) => ({ ...a }));
+  const cap = await postCfg('r3expOp', { adminAccounts: renewOwnBase.map((a) => a.token === 'r3expOp' ? { ...a, expires: now + 10 * 24 * 3600 } : a) });
+  assert('过期 op 自助续期超过 24h 上限被拒', cap.status === 403, `status=${cap.status}`);
+  const forever = await postCfg('r3expOp', { adminAccounts: renewOwnBase.map((a) => a.token === 'r3expOp' ? { ...a, expires: 0 } : a) });
+  assert('过期 op 不能续成永不过期', forever.status === 403, `status=${forever.status}`);
+  const noopChange = await postCfg('r3expView', { dropTtlMs: 1234 });
+  const stNoop = await (await fetch(API + '/status', { headers: { Authorization: 'Bearer r3liveOp' } })).json();
+  assert('过期口令不能修改无关服务器配置（403 且不落库）', noopChange.status === 403 && stNoop.config.dropTtlMs === 300000, `status=${noopChange.status} dropTtlMs=${stNoop.config && stNoop.config.dropTtlMs}`);
+
+  const renewed = renewOwnBase.map((a) => a.token === 'r3expOp' ? { ...a, expires: now + 600 } : a);
+  const renew = await postCfg('r3expOp', { adminAccounts: renewed });
+  const afterRenew = await fetch(API + '/status', { headers: { Authorization: 'Bearer r3expOp' } });
+  assert('过期 op 在上限内续期自身成功并可重新访问', renew.status === 200 && afterRenew.status === 200, `renew=${renew.status} status=${afterRenew.status}`);
+
+  const revoke = await postCfg('r3expView', { adminAccounts: renewed.filter((a) => a.token !== 'r3expView') });
+  assert('过期 viewer 可注销自身账号（保留其他账号）', revoke.status === 200 && (revoke.body.config.adminAccounts || []).length === 2, `status=${revoke.status}`);
+
+  const clear = await postCfg('r3liveOp', { adminAccounts: [] });
+  const restored = await fetch(API + '/status');
+  assert('收尾：liveOp 清空账号关闭鉴权', clear.status === 200 && restored.status === 200, `clear=${clear.status} status=${restored.status}`);
+}
+
 // 清理测试房间
 for (const name of ['s6-held', 's6-death']) {
   await fetch(API + '/room/' + name + '/delete', { method: 'POST' }).catch(() => {});

@@ -2567,6 +2567,12 @@ export class Room {
 
   // 天域复潮状态（批次 D）：服务器权威单向开关（只进不退）；广播全房间 + 落盘
   onAetherState(player, msg) {
+    // Build 65 R3：永久世界状态的权限与前置校验——仅 host/op，且必须身处天域仪式现场
+    if (!this.isOperator(player)) {
+      this.sendTo(player, MSG.CHAT, { from: '系统', fromId: 0, text: '只有房主(HOST)/op 可以触发天域复潮' });
+      return;
+    }
+    if (player.dim !== 'aether') return;
     if (msg.dusk !== true || this.aetherDusk) return;
     this.aetherDusk = true;
     this.broadcast(MSG.AETHER_STATE, { dusk: true });
@@ -2586,17 +2592,25 @@ export class Room {
   }
 
   onFinaleState(player, msg) {
+    // Build 65 R3：候潮/听潮同属永久世界状态——仅 host/op，并校验所在维度与坐标
+    if (!this.isOperator(player)) {
+      this.sendTo(player, MSG.CHAT, { from: '系统', fromId: 0, text: '只有房主(HOST)/op 可以推进终局仪式' });
+      return;
+    }
     if (msg.offered === true && !this.finaleOffered) {
+      if (player.dim !== 'aether') return;
       // 献证候潮：坐标取首个献证者（方块置换本身走账本同步）
       const raw = [msg.x, msg.y, msg.z];
-      const ok = raw.every((v) => typeof v === 'number' && Number.isFinite(v));
+      const ok = raw.every((v) => typeof v === 'number' && Number.isInteger(v) && Math.abs(v) <= 30000000);
+      if (!ok) return;
       this.finaleOffered = true;
-      this.finalePos = ok ? { x: raw[0], y: raw[1], z: raw[2] } : null;
+      this.finalePos = { x: raw[0], y: raw[1], z: raw[2] };
       this.broadcast(MSG.FINALE_STATE, { offered: true, x: this.finalePos ? this.finalePos.x : 0, y: this.finalePos ? this.finalePos.y : 0, z: this.finalePos ? this.finalePos.z : 0 });
       this.save();
       return;
     }
     if (msg.done === true && this.finaleOffered && !this.finaleDone) {
+      if (player.dim !== 'end') return;
       // 听潮完成：startTs 以服务器时钟重排（房间权威时钟，各端窗口相位同源对齐）
       this.finaleDone = true;
       this.broadcast(MSG.FINALE_STATE, { done: true, startTs: Date.now() });
@@ -2657,7 +2671,11 @@ export class Room {
     player.health = safeNum(msg.health, player.health);
     player.food = safeNum(msg.food, player.food);
     player.saturation = safeNum(msg.saturation, player.saturation);
-    if (msg.mode) player.mode = msg.mode === 'creative' ? 'creative' : (msg.mode === 'spectator' ? 'spectator' : 'survival');
+    // Build 65 R3：模式变更必须与 gamemode 同权限——非 host/op 不能借 player_full 自封创造/旁观
+    if (msg.mode) {
+      const want = msg.mode === 'creative' ? 'creative' : (msg.mode === 'spectator' ? 'spectator' : 'survival');
+      if (want === player.mode || this.isOperator(player)) player.mode = want;
+    }
     if (msg.selected !== undefined) player.selected = safeInt(msg.selected, player.selected);
     if (typeof msg.held === 'string') player.heldItem = msg.held.slice(0, 32);
     const hotbar = this.sanitizeHotbar(msg.hotbar);

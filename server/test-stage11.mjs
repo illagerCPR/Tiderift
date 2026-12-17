@@ -232,6 +232,23 @@ let VIEWER_TOKEN = null;
   const rj3 = await waitFor(plain, (m) => m.t === 'chat' && /只有房主\(HOST\)\/op/.test(m.text || ''));
   assert('名单外 world_reset 被拒并提示', !!rj3);
 
+  // Build 65 R3：player_full.mode 不能绕过 gamemode 的 op 校验
+  send(plain, 'player_full', { health: 20, food: 20, saturation: 5, mode: 'creative', selected: 0, held: '' });
+  const pfPlain = await waitFor(opP, (m) => m.t === 'player_full' && m.id === plain.id);
+  assert('名单外玩家不能通过 player_full 自封创造模式', !!pfPlain && pfPlain.mode === 'survival', JSON.stringify(pfPlain || {}));
+
+  // Build 65 R3：永久世界状态消息同样只允许 host/op，且非 op 不能广播
+  send(plain, 'aether_state', { dusk: true });
+  const denyAether = await waitFor(plain, (m) => m.t === 'chat' && /只有房主\(HOST\)\/op 可以触发天域复潮/.test(m.text || ''));
+  assert('名单外玩家不能触发天域复潮（系统提示拒绝）', !!denyAether, JSON.stringify(denyAether || {}));
+  send(plain, 'finale_state', { offered: true, x: 1, y: 64, z: 1 });
+  const denyFinale = await waitFor(plain, (m) => m.t === 'chat' && /只有房主\(HOST\)\/op 可以推进终局仪式/.test(m.text || ''));
+  assert('名单外玩家不能推进终局仪式（系统提示拒绝）', !!denyFinale, JSON.stringify(denyFinale || {}));
+  await sleep(200);
+  assert('被拒的复潮/终局消息不向全房广播',
+    !host.inbox.some((m) => m.t === 'aether_state' || m.t === 'finale_state') &&
+    !opP.inbox.some((m) => m.t === 'aether_state' || m.t === 'finale_state'));
+
   // 清理名单后 op 失权（回归：名单为空 = 仅 host）
   await api('/whitelist', 'POST', { roomOps: { 's11-ops': [] } }, OP_TOKEN);
   send(opP, 'gamemode', { mode: 'survival' });

@@ -411,7 +411,7 @@ function authState(req) {
   const token = auth.slice(7);
   const acc = accounts.find((a) => a.token === token);
   if (!acc) return { state: 'no', role: null };
-  if (acc.expires > 0 && Date.now() / 1000 >= acc.expires) return { state: 'expired', role: acc.role || 'op' };
+  if (acc.expires > 0 && Date.now() / 1000 >= acc.expires) return { state: 'expired', role: acc.role || 'op', account: acc };
   return { state: 'ok', role: acc.role === 'viewer' ? 'viewer' : 'op' };
 }
 
@@ -555,6 +555,22 @@ async function handleHttpRequest(req, res) {
       }
       if (p === '/api/config' && req.method === 'POST') {
         const body = await readBody(req);
+        // Build 65 R3：过期口令只可续期/注销当前账号自身，禁止借 config 整体替换 adminAccounts 提权
+        if (auth.state === 'expired') {
+          const result = config.applyExpiredSelfService(serverConfig, body, auth.account);
+          if (!result.ok) {
+            logAdmin('auth-fail', `过期口令尝试越权配置（${req.method} ${p}）：${result.error}`);
+            sendJson(res, 403, { error: result.error });
+            return;
+          }
+          Object.assign(serverConfig, result.config);
+          config.saveConfig(serverConfig);
+          const who = String((auth.account && auth.account.label) || '');
+          logAdmin('config', `过期口令自助${result.action === 'revoke' ? '注销' : '续期'}（${who}）`);
+          console.log(`[配置] 过期口令自助${result.action === 'revoke' ? '注销' : '续期'}（${who}）`);
+          sendJson(res, 200, { ok: true, config: maskedConfig() });
+          return;
+        }
         Object.assign(serverConfig, config.applyConfig(serverConfig, body));
         config.saveConfig(serverConfig);
         logAdmin('config', `更新配置 dropTtlMs=${serverConfig.dropTtlMs} heartbeatMs=${serverConfig.heartbeatMs} maxPlayersPerRoom=${serverConfig.maxPlayersPerRoom} adminToken=${serverConfig.adminToken ? '****' : '(未开启)'} adminTokenExpires=${serverConfig.adminTokenExpires}`);

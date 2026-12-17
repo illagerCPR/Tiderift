@@ -246,3 +246,82 @@ export function saveConfig(cfg) {
     console.error(`[配置] 写入 ${CONFIG_PATH} 失败: ${e.message}`);
   }
 }
+
+// Build 65 R3：过期管理口令的自助续期/注销边界。
+// 过期状态只允许动「当前 token 自身」：续期（不超过上限）或注销自身；
+// 禁止新增/替换账号、改角色、改口令指向其他账号或修改其他服务器配置。
+export const EXPIRED_RENEW_MAX_SECONDS = 24 * 60 * 60;
+export function applyExpiredSelfService(current, patch, account) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    return { ok: false, error: '配置格式非法' };
+  }
+  const accounts = Array.isArray(current.adminAccounts) ? current.adminAccounts : [];
+  const idx = accounts.findIndex((a) => a.token === account.token);
+  if (idx < 0) return { ok: false, error: '当前管理账号不存在' };
+  const cur = accounts[idx];
+  const now = Math.floor(Date.now() / 1000);
+  const maxExpires = now + EXPIRED_RENEW_MAX_SECONDS;
+  const has = (k) => Object.prototype.hasOwnProperty.call(patch, k);
+  const validRenewExpires = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && Number.isInteger(n) && n > now && n <= maxExpires;
+  };
+  const deny = '过期口令只能续期或注销当前账号自身（禁止新增/替换账号或修改角色）';
+
+  if (has('adminAccounts')) {
+    if (has('adminToken') || has('adminTokenExpires')) return { ok: false, error: deny };
+    const nextAccounts = sanitizeAccounts(patch.adminAccounts);
+    if (!nextAccounts) return { ok: false, error: '管理账号列表格式非法' };
+    if (nextAccounts.length === accounts.length) {
+      for (let i = 0; i < accounts.length; i++) {
+        const a = accounts[i], b = nextAccounts[i];
+        if (a.token !== b.token || a.label !== b.label || a.role !== b.role) return { ok: false, error: deny };
+        if (i === idx) {
+          if (!validRenewExpires(b.expires)) return { ok: false, error: `续期时间无效（须晚于当前且不超过 ${EXPIRED_RENEW_MAX_SECONDS / 3600} 小时）` };
+        } else if (a.expires !== b.expires) {
+          return { ok: false, error: deny };
+        }
+      }
+      return { ok: true, action: 'renew', config: applyConfig(current, { adminAccounts: nextAccounts }) };
+    }
+    if (nextAccounts.length === accounts.length - 1) {
+      const rest = accounts.filter((_, i) => i !== idx);
+      const same = rest.every((a, i) => {
+        const b = nextAccounts[i];
+        return b && a.token === b.token && a.label === b.label && a.role === b.role && a.expires === b.expires;
+      });
+      if (!same) return { ok: false, error: '过期口令只能注销当前账号自身' };
+      return { ok: true, action: 'revoke', config: applyConfig(current, { adminAccounts: nextAccounts }) };
+    }
+    return { ok: false, error: deny };
+  }
+
+  if (has('adminToken') || has('adminTokenExpires')) {
+    // 兼容接口只作用于 default 账号；非 default 账号不能借它改别人的账号
+    if (cur.label !== 'default') return { ok: false, error: '过期口令只能续期或注销当前账号自身（非 default 账号请使用 adminAccounts 自助续期）' };
+    const ifToken = has('adminToken') ? patch.adminToken : undefined;
+    if (ifToken !== undefined && (typeof ifToken !== 'string' || ifToken.length > 64)) {
+      return { ok: false, error: '管理口令格式非法' };
+    }
+    if (ifToken === '') {
+      return { ok: true, action: 'revoke', config: applyConfig(current, { adminToken: '', adminTokenExpires: 0 }) };
+    }
+    let expires;
+    if (has('adminTokenExpires')) {
+      if (!validRenewExpires(patch.adminTokenExpires)) {
+        return { ok: false, error: `续期时间无效（须晚于当前且不超过 ${EXPIRED_RENEW_MAX_SECONDS / 3600} 小时）` };
+      }
+      expires = Number(patch.adminTokenExpires);
+    } else if (ifToken !== undefined) {
+      // 只改口令不填过期时间：按上限给一次续期，避免新口令仍处于过期状态
+      expires = maxExpires;
+    } else {
+      return { ok: false, error: '缺少续期时间' };
+    }
+    const minimal = { adminTokenExpires: expires };
+    if (ifToken !== undefined) minimal.adminToken = ifToken;
+    return { ok: true, action: 'renew', config: applyConfig(current, minimal) };
+  }
+
+  return { ok: false, error: deny };
+}
