@@ -286,7 +286,7 @@ agent-browser（实测 0.35.2，`npm i -g agent-browser`）是本项目的**第�
 
 ## 任务进度（Roadmap）
 
-LAN 联机阶段 0–12、叙事篇章（Build 14–19）、额外内容（Build 51–56）与后续 Build 30–64 均已交付；各阶段交付内容与提交号用 `git log --oneline` 查看。仓库：`https://github.com/illagerCPR/Tiderift.git`（原 Web-MC → CubeWorld → **Tiderift（裂潮，B29 定名，世界观见 `docs/worldview.md`）**；localStorage 前缀 `project-mc-save-` 为兼容保留不动）。**提交信息一律使用英文（Conventional Commits，见 `CONTRIBUTING.md`）**。
+LAN 联机阶段 0–12、叙事篇章（Build 14–19）、额外内容（Build 51–56）与后续 Build 30–65 均已交付；各阶段交付内容与提交号用 `git log --oneline` 查看。仓库：`https://github.com/illagerCPR/Tiderift.git`（原 Web-MC → CubeWorld → **Tiderift（裂潮，B29 定名，世界观见 `docs/worldview.md`）**；localStorage 前缀 `project-mc-save-` 为兼容保留不动）。**提交信息一律使用英文（Conventional Commits，见 `CONTRIBUTING.md`）**。
 
 **交付约定（2026-09-12 起）**：每完成一个阶段性批次即 `git push origin master`，并用 `gh run watch <runId> --repo illagerCPR/Tiderift --exit-status` 确认 CI 绿后再收尾汇报；不积压未推送的本地提交。
 
@@ -303,7 +303,7 @@ LAN 联机阶段 0–12、叙事篇章（Build 14–19）、额外内容（Build
 - **更名落地（B29）**：游戏内显示名/README/徽章/package.json 已改 Tiderift；仓库已 `gh repo rename`（旧 URL 自动重定向）；**本地工作区目录名 `project-mc` 保留**；`res/logo-tiderift-js-edition.png` 为当前 logo。
 - **候选状态**：阶段 12 三项（Tab 玩家列表/服务器性能面板/私聊与队伍）已交付 Build 38；「远端玩家盔甲外观同步」已废弃（2026-10-23）；历史计划与审计见 `docs/archives/build-plans.md`。
 
-**已交付批次速查（细节在对应主题文档）**：Build 30–33 改进审查与修复（F3 拆分/行为回归网/安全加固）→ `archives/build-plans.md`；Build 34–37 New Horizon A–G → `agent-notes/progression.md`、`world.md`、`multiplayer.md`；Build 38 LAN 三项、Build 39–40 贪心合并与修复 → `rendering-animation.md`、`multiplayer.md`、`ui.md`；Build 41–49 灵魂出窍/皮肤/手臂/命令面板/存档导出/调试屏/床门/TNT → 对应主题文档；Build 51–56 额外内容 → `extra-content.md`；Build 57–64 教程成就/光照重构/彩色光/阴影修复/交叉面/GitLab → `rendering-animation.md`、`progression.md`、`ui.md`、`infrastructure.md`。
+**已交付批次速查（细节在对应主题文档）**：Build 30–33 改进审查与修复（F3 拆分/行为回归网/安全加固）→ `archives/build-plans.md`；Build 34–37 New Horizon A–G → `agent-notes/progression.md`、`world.md`、`multiplayer.md`；Build 38 LAN 三项、Build 39–40 贪心合并与修复 → `rendering-animation.md`、`multiplayer.md`、`ui.md`；Build 41–49 灵魂出窍/皮肤/手臂/命令面板/存档导出/调试屏/床门/TNT → 对应主题文档；Build 51–56 额外内容 → `extra-content.md`；Build 57–64 教程成就/光照重构/彩色光/阴影修复/交叉面/GitLab → `rendering-animation.md`、`progression.md`、`ui.md`、`infrastructure.md`；Build 65 全量代码审查修复（9 轮：运行时/服务端/鉴权/UI XSS/网络边界/玩法门控/性能资源/服务端稳健性/文档与依赖）→ 各主题文档与本文。
 
 ## 文档索引（按需必读，防回退）
 
