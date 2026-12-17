@@ -539,6 +539,7 @@ const missing = [...seen].filter((f) => !inImage.has(f)).sort();
 ok(seen.size >= 8, `入口闭包含足够多的服务器模块（${seen.size}）`);
 ok(inImage.has('server/index.mjs'), '镜像包含入口 index.mjs');
 ok(missing.length === 0, `runtime COPY 列表覆盖全部服务器模块（缺: ${missing.join(', ') || '无'}）`);
+ok(!inImage.has('server/client-sim.mjs'), '运行镜像不包含开发用模拟客户端 client-sim.mjs');
 
 // 客户端共享模块与反向依赖
 ok(/COPY\s+--chown=node:node\s+src\s+\.\/src/.test(dockerfile), 'runtime 阶段 COPY src ./src（共享纯模块）');

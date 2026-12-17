@@ -19,6 +19,8 @@ npm install                      # 前端依赖（three / vite）
 npm install --prefix server ws   # 联机服务器依赖
 ```
 
+- 依赖审计：`npm audit --omit=dev`（根与 `server/`）应为 0 漏洞；`server/` 的生产依赖 `ws` 固定在已修复区间。根前端 devDependencies（Vite 5 / esbuild）的审计告警仅影响本机开发服务器（`server.host` 固定 127.0.0.1、不进生产镜像），升级 Vite 主版本需单独评估构建产物。
+
 ## 开发 / 生产命令
 
 ```bash
@@ -39,7 +41,7 @@ npm test                  # 一键回归（= ./server/run-all-tests.sh，需 bas
 node --check <file>       # 语法检查（唯一可自动化验证手段，无 lint / typecheck）
 ```
 
-- 不走 `npm run dev`：`start.cmd`/`start.sh` 都直接后台拉起 `node node_modules/vite/bin/vite.js`（Linux 用 nohup，日志 `dev-out.log`/`dev-err.log`）。端口 5173 无响应先 `status`，必要时 `restart`。`start.* stop` 同时停 Vite 与 LAN 服务器。
+- 不走 `npm run dev`：`start.cmd`/`start.sh` 都直接后台拉起 `node node_modules/vite/bin/vite.js`（Linux 用 nohup，日志 `dev-out.log`/`dev-err.log`）。端口 5173 无响应先 `status`，必要时 `restart`。`start.* stop` 同时停 Vite 与 LAN 服务器。`vite.config.js` 的 `server.host` 固定 `127.0.0.1`（开发服务器只监听本机回环，不对外暴露；局域网联机请用 `npm run build` 后由 3001 房间服务器同源托管客户端，见 README）。
 - 修改后必须对每个改动文件 `node --check`，再跑 `npm test`（清状态→起服→跑全部套件→停服；CI 同款入口）；视觉/交互类改动用浏览器手测确认。完整命令/提交/测试纪律以 [CONTRIBUTING.md](../CONTRIBUTING.md) 与 [AGENTS.md](../AGENTS.md) 为准。
 
 ## 项目结构

@@ -161,11 +161,15 @@ Wind-pressure overload is a **bounded buff**: the same shaft only accepts it onc
 >
 > Multiplayer **never writes local saves**: the world is persisted by the server, and player profiles are stored by the server too.
 
-### 1. Start the room server
+### 1. Build and start the room server
+
+The room server also hosts the built client on the same origin (port 3001), so other computers on the LAN do not need Node and do not need to reach the Vite dev server (which only listens on localhost 127.0.0.1):
 
 ```bash
+npm run build            # writes dist/, hosted by the room server
+
 # Windows (PowerShell)
-.\start.cmd server       # → ws://0.0.0.0:3001/ws
+.\start.cmd server       # → client http://<host-ip>:3001/ , WebSocket ws://0.0.0.0:3001/ws
 .\start.cmd server-stop
 
 # Linux / macOS
@@ -177,9 +181,11 @@ Wind-pressure overload is a **bounded buff**: the same shaft only accepts it onc
 
 ### 2. Create / join a room
 
-1. The host opens `http://<host-ip>:5173`, goes to **LAN Game**, fills in a **nickname** and **room name**, then clicks **Create Room** (this decides the room's world seed).
-2. Other players on the LAN open `http://<host-ip>:5173`, fill in a nickname, the server address `ws://<host-ip>:3001/ws` and the **same room name**, then click **Join Room**.
+1. The host opens `http://<host-ip>:3001/` (or `http://127.0.0.1:3001/` locally), goes to **LAN Game**, fills in a **nickname** and **room name**, then clicks **Create Room** (this decides the room's world seed).
+2. Other players on the LAN open the same address `http://<host-ip>:3001/`, fill in a nickname and the **same room name**, then click **Join Room** (the server address is filled in automatically from the page host).
 3. Once in the same world you can build together and see each other; press **T** to chat.
+
+> For local development you can still run `start.* start` and open `http://127.0.0.1:5173` (local machine only) for single-player or local testing; for LAN play with other computers use the port-3001 same-origin URL above or Docker.
 
 > The same room name means the same world; different rooms are fully isolated. The server saves every room under `server/world/` and restores it automatically when you join a room with that name after a restart; to play a different world, use a different room name.
 >
