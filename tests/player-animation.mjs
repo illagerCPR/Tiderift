@@ -2575,4 +2575,18 @@ const src = (p) => readFileSync(new URL(p, import.meta.url), 'utf-8');
 }
 });
 
+// ── R5 RemotePlayer 异步回填守卫（Build 65 审查修复）────────────────────
+await isolated(async () => {
+  const { readFileSync } = await import('fs');
+  const { ok } = await import('./harness.mjs');
+  const rp = readFileSync(new URL('../src/entity/RemotePlayer.js', import.meta.url), 'utf-8');
+  ok(rp.includes('this._disposed = false'), 'RemotePlayer 记录销毁态');
+  ok(rp.includes('if (this._disposed || seq !== this._heldSeq) return;'),
+    '手持物异步建模在销毁或换物品后丢弃结果');
+  ok(rp.includes('if (this._disposed || seq !== this._skinSeq) return;'),
+    '皮肤异步加载在销毁或新请求后丢弃结果');
+  ok(/dispose\(\) \{\s*this\._disposed = true;/.test(rp),
+    'dispose() 置销毁态并使在途异步序号失效');
+});
+
 finish('player-animation');

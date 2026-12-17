@@ -80,23 +80,27 @@ if (location.search.includes('bake-panorama')) {
 
   // 联机：收到世界信息后用服务器 seed 启动本地世界（msg.room 用于房间展示；biomeScale 随房间固定）
   // biomeScale/extraContent 随房间固定（服务器权威；加入者本地草稿不参与）
-  net.on('world_info', async ({ seed, mode, time, room, biomeScale, extraContent }) => {
+  // Build 65 R5：WORLD_INFO / restart_world 可能连续到达；共享入口用代次 + start 返回值
+  // 双重门控——被新 start 取代的旧 handler 不得写 sky.time / onWorldStarted / sendPlayerFull。
+  let networkStartSeq = 0;
+  const startNetworkWorld = async ({ seed, mode, time, room, biomeScale, extraContent }) => {
+    const seq = ++networkStartSeq;
     net.room = room || net.room || 'default';
     menu.hide();
-    await game.start(mode, seed, null, 0, false, true, { biomeScale, extraContent });
+    const started = await game.start(mode, seed, null, 0, false, true, { biomeScale, extraContent });
+    if (!started || seq !== networkStartSeq) return false;
     game.sky.time = time;
     net.onWorldStarted();
     net.sendPlayerFull();
+    return true;
+  };
+  net.on('world_info', (msg) => {
+    startNetworkWorld(msg).catch((e) => console.error('[联机] 世界启动失败:', e));
   });
 
   // 阶段5：世界内换房 / 重建世界 —— 保持连接，用新 seed 重启本地世界（不回主菜单）
-  net.on('restart_world', async ({ seed, mode, time, room, biomeScale, extraContent }) => {
-    net.room = room || net.room || 'default';
-    // 重建/换房保留房间清单（服务器下发同一份；客户端不自行保留旧值）
-    await game.start(mode, seed, null, 0, false, true, { biomeScale, extraContent });
-    game.sky.time = time;
-    net.onWorldStarted();
-    net.sendPlayerFull();
+  net.on('restart_world', (msg) => {
+    startNetworkWorld(msg).catch((e) => console.error('[联机] 世界启动失败:', e));
   });
 
   // M4：联机维度切换落地——服务器 dimension_world 回执（目标维度权威账本）→ 重建本地世界
@@ -106,12 +110,13 @@ if (location.search.includes('bake-panorama')) {
       if (recoveryId) net.completeWorldRecovery(recoveryId, false);
       return;
     }
-    const applied = game.applyDimensionWorld(dim, blocks, containers, pos);
-    if (recoveryId) {
-      Promise.resolve(applied)
-        .then((ok) => net.completeWorldRecovery(recoveryId, ok === true))
-        .catch(() => net.completeWorldRecovery(recoveryId, false));
-    }
+    let applied;
+    try { applied = game.applyDimensionWorld(dim, blocks, containers, pos); }
+    catch (e) { console.error('[联机] 换维应用失败:', e); applied = Promise.resolve(false); }
+    // 无论是否带 recoveryId 都挂 catch：无 recoveryId 的换维失败不得成为未处理拒绝
+    Promise.resolve(applied)
+      .then((ok) => { if (recoveryId) net.completeWorldRecovery(recoveryId, ok === true); })
+      .catch(() => { if (recoveryId) net.completeWorldRecovery(recoveryId, false); });
   });
 
   // 联机连接状态提示

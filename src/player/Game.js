@@ -47,6 +47,7 @@ import { t } from '../i18n/index.js';
 import { tName } from '../i18n/name.js';
 import { getDisplayName } from '../ui/itemName.js';
 import { escapeHtml } from '../ui/escapeHtml.js';
+import { isNetBlockPos, isValidNetBlockId } from '../net/netMessage.js';
 import { FurnaceScreen } from '../ui/FurnaceScreen.js';
 import { MachineScreen } from '../ui/MachineScreen.js'; // B52 R2：潮工机器界面
 import { RecipeViewer } from '../ui/RecipeViewer.js';
@@ -151,6 +152,7 @@ export class Game {
     this.waterTexture = null;
     this._worldStartToken = 0;
     this._loopToken = 0;
+    this._netListeners = [];   // Build 65 R5：网络层监听器登记表（_disposeWorld 逐一解绑，防重复注册/跨局串味）
     this.world = null;
     this.hotbar = null;
     this.inventoryScreen = null;
@@ -343,6 +345,10 @@ export class Game {
   _disposeWorld() {
     this._worldStartToken = (this._worldStartToken || 0) + 1;
     this._loopToken = (this._loopToken || 0) + 1;
+    if (this.net && Array.isArray(this._netListeners) && typeof this.net.off === 'function') {
+      for (const [type, fn] of this._netListeners) this.net.off(type, fn);
+    }
+    this._netListeners = [];
     const scene = this.renderer.scene;
     if (this.playerListScreen) { this.playerListScreen.dispose(); this.playerListScreen = null; }
     if (this.blueprintScreen) { this.blueprintScreen.dispose(); this.blueprintScreen = null; }
@@ -600,18 +606,18 @@ export class Game {
     const mobManager = new MobManager(this.world, this.renderer.scene, null, null);
     this.mobManager = mobManager;
     await mobManager.init(allSvgs);
-    if (!isCurrentStart()) return;
+    if (!isCurrentStart()) return false;
     
     const { atlasTexture, atlasUV } = await SVGTextures.buildAtlas(allSvgs);
     if (!isCurrentStart()) {
       atlasTexture.dispose();
-      return;
+      return false;
     }
     this.atlasTexture = atlasTexture;
     this.atlasUV = atlasUV;
     // 水面独立纹理：RepeatWrapping + 世界坐标 UV 平铺，避免 chunk 边界方格
     const waterTexture = await SVGTextures.buildRepeatTexture(allSvgs['water'] || '', 'water');
-    if (!isCurrentStart()) return;
+    if (!isCurrentStart()) return false;
     this.waterTexture = waterTexture;
     this.chunkBuilder = new ChunkMeshBuilder(this.world, atlasTexture, atlasUV, waterTexture);
     // B-②：网格构建 Worker（维度无关——收集只依赖缓存+图集表；随世界销毁重建）
@@ -637,7 +643,7 @@ export class Game {
     mobManager.atlasUV = atlasUV;
     mobManager.atlasTexture = atlasTexture;
     await mobManager.buildMaterials();
-    if (!isCurrentStart()) return;
+    if (!isCurrentStart()) return false;
     
     // 出生点：存档坐标 > 维度出生点（新建存档 / 换维，dimensionSpawn 标记忽略存档坐标）
     const spawn = this.world.getSpawnPoint();
@@ -657,7 +663,7 @@ export class Game {
       if (loadFill) loadFill.style.width = `${(i / chunks.length) * 100}%`;
       i++;
       await new Promise(r => setTimeout(r, 0));
-      if (!isCurrentStart()) return;
+      if (!isCurrentStart()) return false;
     }
 
     // 玩家位置与状态：读档/换维按 player 字段恢复，坐标仅在非维度出生点时采用
@@ -733,7 +739,7 @@ export class Game {
 
     this.hotbar = new Hotbar(this.inventory);
     await this.hotbar.update();
-    if (!isCurrentStart()) return;
+    if (!isCurrentStart()) return false;
     // 四界游记（Build 34 A）：数据必须先于界面创建——JournalScreen.render 直接读 this.journal。
     // 旧档/旧联机档案缺 journal 字段时 reset(null) 回落为空游记（reset 内部即全量重建）。
     this.journal = new Journal(this); // 新建型：_disposeWorld 释放
@@ -808,8 +814,15 @@ export class Game {
       if (this.mobManager) this.mobManager.onDropTaken = (id) => this.net.sendDropTaken(id);
       // 阶段10：归属锁判定需要本地联机 id（死亡掉落物锁定期内他人不可拾取）
       if (this.mobManager) this.mobManager.getSelfId = () => (this.net ? this.net.selfId : null);
+      // Build 65 R5：监听登记到 _netListeners，_disposeWorld 按登记逐一解绑——
+      // 旧实现用单 handler Map，重开局会覆盖但无法解除，且同类型多监听会被静默吞掉。
+      this._netListeners = [];
+      const listenNet = (type, fn) => {
+        this.net.on(type, fn);
+        this._netListeners.push([type, fn]);
+      };
       // 阶段10：拾取被归属锁拒绝（drop_deny）→ 从背包扣回 + 凭服务器补发的 drop_spawn 重建实体
-      this.net.on('drop_deny', ({ id }) => {
+      listenNet('drop_deny', ({ id }) => {
         const info = this.mobManager ? this.mobManager.takePendingPickup(id) : null;
         if (!info) return; // 未抢先拾取（本地预判已拦下），无需回滚
         this.inventory.removeItems(info.name, info.count, info.data ?? null);
@@ -818,20 +831,20 @@ export class Game {
       });
       // 红石源状态（lever/button）：低频广播让各端 poweredBlocks 对齐
       if (this.redstone) this.redstone.onStateChange = (x, y, z, on) => this.net.sendRedstoneState(x, y, z, on);
-      this.net.on('time', (t) => { if (this.sky) this.sky.time = t; });
-      this.net.on('chat', ({ from, fromId, text, ch }) => {
+      listenNet('time', (t) => { if (this.sky) this.sky.time = t; });
+      listenNet('chat', ({ from, fromId, text, ch }) => {
         if (!this.chatBox) return;
         if (fromId === 0) { this.chatBox.add(text, '#aaa'); return; } // 服务器系统回复
         // B38 L3：队伍/私聊加频道前缀，房间频道保持原样（<昵称> 文本）
         const tag = ch === 'team' ? t('[队伍] ') : ch === 'dm' ? t('[私聊] ') : '';
         this.chatBox.addSegments([{ text: `${tag}<${from}> `, color: playerColorCss(fromId) }, { text, color: '#fff' }]);
       });
-      this.net.on('system', (m) => {
+      listenNet('system', (m) => {
         if (!this.chatBox) return;
         if (m && m.parts) this.chatBox.addSegments(m.parts);
         else this.chatBox.add(typeof m === 'string' ? m : (m && m.text) || String(m), '#aaa');
       });
-      this.net.on('attacked', ({ damage }) => { this.player.hurt(damage, 'player', true); });
+      listenNet('attacked', ({ damage }) => { this.player.hurt(damage, 'player', true); });
       this.chatBox = new ChatBox(this, (text) => this._sendChatText(text));
       this.chatBox.add(t('已进入局域网世界 · 房间「{r}」 · 按 T 聊天（/room 换房 /rebuild 重建世界 host）', { r: this.net.room || 'default' }), '#ff8');
     }
@@ -849,8 +862,9 @@ export class Game {
     this.loop();
     // 末地开局生成末影龙（未击败时；联机由 host 生成广播）
     this._ensureDragon();
+    return true;
     } catch (e) {
-      if (startToken !== null && startToken !== this._worldStartToken) return;
+      if (startToken !== null && startToken !== this._worldStartToken) return false;
       console.error('游戏启动失败:', e);
       this.running = false;
       if (this.controls) this.controls.enabled = false;
@@ -859,6 +873,7 @@ export class Game {
       if (loading) {
         loading.innerHTML = `<div style="color:#f88;font-size:16px;text-align:center;padding:20px;">${escapeHtml(t('游戏启动失败: {msg}', { msg: e.message }))}<br><br>${escapeHtml(t('请按 F5 刷新或清除 localStorage 后重试'))}</div>`;
       }
+      return false;
     }
   }
 
@@ -3173,7 +3188,8 @@ export class Game {
       // 检查在出队时再做（排队期间维度可能已被更早的任务改变）
       if (!this.running || !this.world || dim === this.world.dimension) return false;
       const loadData = this._composeSwitchLoadData(dim, null, null, arrival);
-      await this.start(loadData.gamemode, loadData.seed, loadData, this.currentSlot, loadData.cheatsEnabled, this.networkMode, {});
+      const started = await this.start(loadData.gamemode, loadData.seed, loadData, this.currentSlot, loadData.cheatsEnabled, this.networkMode, {});
+      if (started !== true) return false; // Build 65 R5：已被更新的 start 取代，不再执行到达流程
       if (arrival) this._afterPortalArrival(arrival);
       return true;
     });
@@ -3260,13 +3276,18 @@ export class Game {
     if (!def || !def.implemented) return Promise.resolve(false);
     return this._enqueueDimensionSwitch(async () => {
       if (!this.running || !this.world) return false;
-      const key3 = (v) => { const n = Number(v); return Number.isInteger(n) && Math.abs(n) <= 30000000 ? n : 0; };
       const dimBlocks = {};
-      for (const b of blockList || []) dimBlocks[`${key3(b.x)},${key3(b.y)},${key3(b.z)}`] = key3(b.id) | 0;
+      for (const b of (Array.isArray(blockList) ? blockList : [])) {
+        if (!b || typeof b !== 'object') continue;
+        const id = Number(b.id);
+        if (!isNetBlockPos(b.x, b.y, b.z) || !isValidNetBlockId(id) || (id !== 0 && !BlockRegistry.getById(id))) continue;
+        dimBlocks[`${b.x},${b.y},${b.z}`] = id;
+      }
       const dimContainers = {};
-      for (const c of containerList || []) {
-        if (Array.isArray(c.items) && c.items.length === 27) {
-          dimContainers[`${key3(c.x)},${key3(c.y)},${key3(c.z)}`] = c.items;
+      for (const c of (Array.isArray(containerList) ? containerList : [])) {
+        if (!c || typeof c !== 'object') continue;
+        if (isNetBlockPos(c.x, c.y, c.z) && Array.isArray(c.items) && c.items.length === 27) {
+          dimContainers[`${c.x},${c.y},${c.z}`] = c.items;
         }
       }
       const sameDim = this.world.dimension === dim;
@@ -3278,6 +3299,7 @@ export class Game {
         this.world.markAllDirty();
         return true;
       }
+      const key3 = (v) => { const n = Number(v); return Number.isInteger(n) && Math.abs(n) <= 30000000 ? n : 0; };
       const arrival = (pos && (typeof pos.portal === 'string' || (Number.isFinite(pos.x) && Number.isFinite(pos.z))))
         ? {
             x: Number.isFinite(pos.x) ? key3(pos.x) : undefined,
@@ -3286,7 +3308,8 @@ export class Game {
           }
         : null;
       const loadData = this._composeSwitchLoadData(dim, dimBlocks, dimContainers, arrival);
-      await this.start(loadData.gamemode, loadData.seed, loadData, this.currentSlot, loadData.cheatsEnabled, this.networkMode, {});
+      const started = await this.start(loadData.gamemode, loadData.seed, loadData, this.currentSlot, loadData.cheatsEnabled, this.networkMode, {});
+      if (started !== true) return false; // Build 65 R5：过期回执不得执行到达/建门或发送错误恢复确认
       if (arrival) this._afterPortalArrival(arrival);
       if (this.chatBox) this.chatBox.add(t('已切换到「{d}」', { d: t(def.name) }), '#8f8');
       return true;

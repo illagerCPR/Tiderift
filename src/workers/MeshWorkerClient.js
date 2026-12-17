@@ -19,6 +19,7 @@ export class MeshWorkerClient {
 
   // 提交一次网格构建；caches 为副本，buffer 随消息转移
   build(cx, cz, cache, skyCache, blockLCache, colorCache, quality, version) {
+    if (this.broken || !this.workers.length) return Promise.reject(new Error('MeshWorker disposed'));
     const id = this._nextId++;
     const w = this.workers[this._rr++ % this.workers.length];
     return new Promise((resolve, reject) => {
@@ -38,16 +39,16 @@ export class MeshWorkerClient {
     else p.reject(new Error(msg.error || 'MeshWorker 构建失败'));
   }
 
-  _failAll() {
+  _failAll(err = 'MeshWorker broken') {
     this.broken = true;
-    for (const p of this._pending.values()) p.reject(new Error('MeshWorker broken'));
+    for (const p of this._pending.values()) p.reject(new Error(err));
     this._pending.clear();
   }
 
   dispose() {
+    // Build 65 R5：先 reject 全部在途请求再终止 Worker，避免调用方 await 永不 settle
+    this._failAll('MeshWorker disposed');
     for (const w of this.workers) w.terminate();
     this.workers = [];
-    this._pending.clear();
-    this.broken = true;
   }
 }

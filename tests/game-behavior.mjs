@@ -3145,5 +3145,35 @@ assert('B32-8 重复清理只释放 builder 材质和世界图集一次，水纹
       pitch: r.pitch, x: r.position.x, spawn: spawn.x, running: resetGame.running }));
   shutdown(resetGame);
 }
+// ── R5 并发 start / 网络监听生命周期（Build 65 审查修复）─────────────────
+{
+  const raceGame = track((await createGame()).g);
+  const p1 = raceGame.start('creative', SEED + 40, null, 1, false);
+  const p2 = raceGame.start('creative', SEED + 41, null, 2, false);
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert('R5-1 并发 start 只让最后一次落地（过期 start 返回 false）',
+    r1 === false && r2 === true && raceGame.running === true && raceGame.currentSlot === 2 &&
+    raceGame.world?.seed === SEED + 41,
+    JSON.stringify({ r1, r2, running: raceGame.running, slot: raceGame.currentSlot, seed: raceGame.world?.seed }));
+  shutdown(raceGame);
+}
+{
+  const netGame = track((await createGame()).g);
+  const net = new NetworkManager(netGame);
+  netGame.net = net;
+  const started1 = await netGame.start('creative', SEED + 42, null, 0, false, true, {});
+  const chatBefore = net._handlers.get('chat')?.size || 0;
+  const started2 = await netGame.start('creative', SEED + 42, null, 0, false, true, {});
+  const chatSet = net._handlers.get('chat');
+  assert('R5-2 网络监听器重开局不累积（_disposeWorld 解绑旧登记）',
+    started1 === true && started2 === true && chatBefore === 1 && chatSet?.size === 1,
+    JSON.stringify({ started1, started2, chatBefore, chatAfter: chatSet?.size }));
+  netGame.returnToMenu(false);
+  assert('R5-3 回主菜单后 Game 注册的网络监听全部解绑',
+    !net._handlers.has('chat') && !net._handlers.has('drop_deny') &&
+    !net._handlers.has('system') && !net._handlers.has('attacked'),
+    JSON.stringify([...net._handlers.keys()]));
+  shutdown(netGame);
+}
 for (const x of games) shutdown(x);
 finish('game-behavior');

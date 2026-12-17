@@ -9,9 +9,14 @@ import { createNetStats, pushRttSample } from './netStats.js';
 import { BlockRegistry } from '../core/BlockRegistry.js';
 import { getDimension } from '../core/dimensions.js';
 import { isValidRuinKey } from '../core/Ruins.js';
-import { parseServerMessage } from './netMessage.js';
+import { parseServerMessage, isNetBlockPos, isValidNetBlockId } from './netMessage.js';
 
 const RECONNECT_MAX = 8; // 断线自动重连最大尝试次数
+
+// 网络方块修改的 ID 校验：合法字节范围且必须是已注册方块（0 = 空气）
+function isValidRemoteBlockId(id) {
+  return isValidNetBlockId(id) && (id === 0 || !!BlockRegistry.getById(id));
+}
 
 // B34-C：服务器拒绝原因 → 界面可见文案（键必须存在于语言包）
 const RACE_DENY_TEXT = {
@@ -118,8 +123,24 @@ export class NetworkManager {
     this._pendingProfile = null;
   }
 
-  on(type, fn) { this._handlers.set(type, fn); }
-  _emit(type, data) { const fn = this._handlers.get(type); if (fn) fn(data); }
+  on(type, fn) {
+    if (typeof fn !== 'function') return;
+    let set = this._handlers.get(type);
+    if (!set) { set = new Set(); this._handlers.set(type, set); }
+    set.add(fn);
+  }
+  off(type, fn) {
+    const set = this._handlers.get(type);
+    if (!set) return;
+    if (typeof fn === 'function') set.delete(fn);
+    else set.clear();
+    if (!set.size) this._handlers.delete(type);
+  }
+  _emit(type, data) {
+    const set = this._handlers.get(type);
+    if (!set) return;
+    for (const fn of [...set]) fn(data);
+  }
 
   // 建立连接并发送 hello；name 为昵称（每次新连接重置状态，不触发自动重连）
   connect(url, name) {
@@ -132,19 +153,14 @@ export class NetworkManager {
     this._recoveryId = null;
     this._recoveryDim = null;
     this._recoveryPhase = 'idle';
-    this._pendingPlayers = [];
-    this._pendingSkins = new Map(); // Build 21 M2：新连接重置皮肤缓存
-    this._pendingBlocks = [];
-    this._pendingContainers = [];
-    this._pendingDrops = [];
-    this._pendingMobs = [];
-    this._pendingOpen = [];
+    // Build 65 R5：新连接清空所有世界就绪前缓存与共享账本待应用队列（含日志/航标/赛道/蓝图/遗迹/档案）
+    this._clearPendingWorldMessages();
+    this.clearFluidBatch();
     this.dim = 'overworld';      // 新连接 = 服务器侧新玩家，恒从主世界开始
     this._remoteDims = new Map();
     this._roster = new Map();
     this._sentRtt = null;        // 新连接 = 服务器侧新玩家，延迟要重新上报一次
     this.teams = [];             // B38 L3：队伍是会话级状态，新连接一律清空
-    this._clearBlueprints();
     this._connectSocket(false);
   }
 
@@ -216,6 +232,7 @@ export class NetworkManager {
     this._pendingDrops = [];
     this._pendingMobs = [];
     this._pendingProfile = null;
+    this._pendingOpen = [];
     this._pendingJournalMarkers = null;
     this._pendingJournalAdds = [];
     this._pendingJournalRemoves = [];
@@ -766,7 +783,10 @@ export class NetworkManager {
   }
 
   _applyContainer(msg) {
-    if (!this.game.world || !Array.isArray(msg.items) || msg.items.length !== 27) return;
+    if (!msg || typeof msg !== 'object') return;
+    const w = this.game.world;
+    if (!w || !isNetBlockPos(msg.x, msg.y, msg.z) || !Array.isArray(msg.items) || msg.items.length !== 27) return;
+    if (msg.d && msg.d !== w.dimension) return;
     this.game.world.setContainer(msg.x, msg.y, msg.z, msg.items);
     const cs = this.game.chestScreen;
     if (cs && cs.visible && cs.pos && cs.pos.x === msg.x && cs.pos.y === msg.y && cs.pos.z === msg.z) {
@@ -779,7 +799,8 @@ export class NetworkManager {
   // 换成新对象会让打开中的界面失联），进度字段一并覆盖（客户端不自己推进）。
   _applyFurnace(msg) {
     const w = this.game.world;
-    if (!w || !Number.isFinite(msg.x) || !Number.isFinite(msg.y) || !Number.isFinite(msg.z)) return;
+    if (!msg || typeof msg !== 'object') return;
+    if (!w || !isNetBlockPos(msg.x, msg.y, msg.z)) return;
     if (msg.d && msg.d !== w.dimension) return;
     const st = w.getOrOpenFurnace(msg.x, msg.y, msg.z);
     st.input = msg.input ? { name: msg.input.name, count: msg.input.count, data: msg.input.data ?? null } : null;
@@ -990,6 +1011,7 @@ export class NetworkManager {
       case MSG.BLOCK_CHANGE:
         // M4：异维度的方块变更不落地（服务器已按维度过滤，d 字段是消息在途的二次防线）
         if (msg.d && this.game.world && msg.d !== this.game.world.dimension) break;
+        if (!isNetBlockPos(msg.x, msg.y, msg.z) || !isValidRemoteBlockId(msg.id)) break;
         if (this._ready) this.applyRemoteBlock(msg.x, msg.y, msg.z, msg.id);
         else this._pendingBlocks.push(msg);
         break;
@@ -998,8 +1020,10 @@ export class NetworkManager {
         if (msg.d && this.game.world && msg.d !== this.game.world.dimension) break;
         for (const it of (Array.isArray(msg.list) ? msg.list : [])) {
           if (!Array.isArray(it) || it.length !== 4) continue;
-          if (this._ready) this.applyRemoteBlock(it[0], it[1], it[2], it[3]);
-          else this._pendingBlocks.push({ x: it[0], y: it[1], z: it[2], id: it[3], d: msg.d });
+          const [x, y, z, id] = it;
+          if (!isNetBlockPos(x, y, z) || !isValidRemoteBlockId(id)) continue;
+          if (this._ready) this.applyRemoteBlock(x, y, z, id);
+          else this._pendingBlocks.push({ x, y, z, id, d: msg.d });
         }
         break;
       case MSG.DROP_SPAWN:
@@ -1068,6 +1092,7 @@ export class NetworkManager {
       case MSG.CONTAINER_SET: {
         // T5：恢复快照在异步维度链落地前，先缓存后续容器改动，避免快照覆盖新值。
         if (!this.game.world || !Array.isArray(msg.items) || msg.items.length !== 27) break;
+        if (!isNetBlockPos(msg.x, msg.y, msg.z)) break;
         if (msg.d && msg.d !== this.game.world.dimension) break;
         if (this._ready) this._applyContainer(msg);
         else this._pendingContainers.push(msg);
@@ -1076,6 +1101,7 @@ export class NetworkManager {
       case MSG.CONTAINER_DENY: {
         // B36 F-1：漏斗管理中的容器拒绝客户端改写——用服务器权威内容回滚本地（照 drop_deny 的语义）
         if (!this.game.world || !Array.isArray(msg.items) || msg.items.length !== 27) break;
+        if (!isNetBlockPos(msg.x, msg.y, msg.z)) break;
         if (msg.d && msg.d !== this.game.world.dimension) break;
         this._applyContainer(msg);
         break;
@@ -1190,6 +1216,7 @@ export class NetworkManager {
   applyRemoteBlock(x, y, z, id) {
     const world = this.game.world;
     if (!world) return;
+    if (!isNetBlockPos(x, y, z) || !isValidRemoteBlockId(id)) return;
     // T5：远端挖掉箱子 → 清本地容器缓存，开着的界面一并关闭（内容散落由挖掘方上报）
     const oldDef = BlockRegistry.getById(world.getBlock(x, y, z));
     const wasChest = oldDef && oldDef.baseBlock === 'chest'; // B28：箱子四朝向家族（朝北本名也带 baseBlock）
@@ -1596,11 +1623,8 @@ export class NetworkManager {
 
   close() {
     if (this.game) this.game.finaleInfo = null;
-    this._clearJournalMarkers(); // B34-A：断开后不保留任何房间标记
-    this._clearWaymarks(); // B34-B：断开后不保留航标进度缓存
-    this._clearRaces('断线'); // B34-C：断开后不保留赛道缓存，进行中的计时作废
-    this._clearBlueprints();
-    this._clearRuins(); // B35 D：断开后不保留遗迹账本缓存
+    // Build 65 R5：断开后清空全部世界就绪前缓存与共享账本状态（跨房间不残留）
+    this._clearPendingWorldMessages();
     this._explicitClose = true; // 主动关闭：不触发自动重连
     if (this._reconnectTimer) { clearTimeout(this._reconnectTimer); this._reconnectTimer = null; }
     this.clearFluidBatch(); // B26：断开时丢弃未发流体批量（连接已失效，重连后由 host 全量收敛）

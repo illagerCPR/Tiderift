@@ -302,7 +302,11 @@ export class World {
   }
 
   setBlock(gx, gy, gz, id, recordMod = true) {
-    if (gy < 0 || gy >= CHUNK_HEIGHT) return;
+    // Build 65 R5：坐标/ID 入口守卫——NaN/越界坐标不得建出 NaN 区块，非法 ID 不得写入 Uint8Array
+    if (!Number.isInteger(gx) || !Number.isInteger(gz) ||
+        Math.abs(gx) > 30000000 || Math.abs(gz) > 30000000) return false;
+    if (!Number.isInteger(gy) || gy < 0 || gy >= CHUNK_HEIGHT) return false;
+    if (!Number.isInteger(id) || id < 0 || id > 255) return false;
     const cx = Math.floor(gx / CHUNK_SIZE);
     const cz = Math.floor(gz / CHUNK_SIZE);
     const c = this.ensureChunk(cx, cz);
@@ -327,6 +331,7 @@ export class World {
     if (lz === CHUNK_SIZE - 1) { const n = this.getChunk(cx, cz + 1); if (n) n.dirty = true; }
     // 增量光照更新（天光 + 方块光），受影响区块同样被标 dirty
     this.lightEngine.onBlockChanged(gx, gy, gz, oldId, id);
+    return true;
   }
 
   // 体素光查询（网格构建采样用；未加载区块按维度兜底：主世界露天 15，无天光维度恒定环境光）
@@ -400,6 +405,8 @@ export class World {
 
   // 远端/账本收敛：直接覆盖容器内容（不触发生成）
   setContainer(x, y, z, items) {
+    if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z) ||
+        Math.abs(x) > 30000000 || Math.abs(z) > 30000000 || y < 0 || y >= CHUNK_HEIGHT) return;
     this.containers.set(World.containerKey(x, y, z), items);
   }
 

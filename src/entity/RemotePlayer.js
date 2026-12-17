@@ -112,6 +112,8 @@ export class RemotePlayer {
     this.heldItem = null;     // 当前手持物品名（null=空手）
     this.heldGroup = null;    // 手持物 3D 模型（挂在 armR pivot 下）
     this._heldSeq = 0;        // 异步重建手持模型的序号（防旧结果覆盖新）
+    this._skinSeq = 0;        // 异步皮肤加载序号（防旧结果覆盖新/回填已销毁实例）
+    this._disposed = false;   // 已销毁：异步回填必须丢弃（Build 65 R5）
     this.selectedSlot = 0;    // 阶段10：远端玩家当前选中的快捷栏槽位
     this.hotbar = null;       // 阶段10：远端玩家完整快捷栏快照（[{name,count}|null ×9] 或 null）
     // B44：程序化动作器（与本地第三人称模型共用；相位按位移积分，状态走权重过渡）
@@ -210,7 +212,7 @@ export class RemotePlayer {
     }
     if (!this.heldItem) return;
     const tpl = await buildHeldItemTemplate(this.heldItem);
-    if (seq !== this._heldSeq) return; // 期间已换成别的物品，丢弃旧结果
+    if (this._disposed || seq !== this._heldSeq) return; // 期间已换成别的物品/实例已销毁，丢弃旧结果
     if (!tpl) return;
     const g = cloneForEntity(tpl); // 独立材质：手持物按玩家所在格取光
     g.scale.set(0.26, 0.26, 0.26);
@@ -226,6 +228,7 @@ export class RemotePlayer {
   // Build 21：应用皮肤（img 须为已归一化 64×64 HTMLImageElement；model: 'classic'|'slim'）。
   // 模型档位变化（classic↔slim）时先重建双臂几何（臂宽/pivot 不同），再贴双层纹理。
   applySkinFromImage(img, model = 'classic') {
+    if (this._disposed) return;
     if (this.skinModel !== model) this.rebuildArmsForModel(model);
     if (this._skinHandle) { this._skinHandle.dispose(); this._skinHandle = null; }
     this._skinHandle = applySkinToRig(this, img, model);
@@ -253,8 +256,10 @@ export class RemotePlayer {
 
   // Build 21 M2：从 URL/dataURL 加载并应用皮肤（联机 skin_set 消息的 data 为 dataURL）
   async applySkinFromURL(url, model = 'classic') {
+    const seq = ++this._skinSeq;
     try {
       const img = await loadImageFromURL(url);
+      if (this._disposed || seq !== this._skinSeq) return;
       this.applySkinFromImage(normalizeSkin(img), model);
     } catch (e) { /* 皮肤加载失败保持纯色兜底 */ }
   }
@@ -388,6 +393,9 @@ export class RemotePlayer {
   }
 
   dispose() {
+    this._disposed = true;
+    this._heldSeq++;
+    this._skinSeq++;
     if (this._skinHandle) { this._skinHandle.dispose(); this._skinHandle = null; }
     if (this.group.parent) this.group.parent.remove(this.group);
     for (const m of this.parts) { m.geometry.dispose(); m.material.dispose(); }

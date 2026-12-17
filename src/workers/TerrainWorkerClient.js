@@ -19,6 +19,7 @@ export class TerrainWorkerClient {
   // 生成一个区块，返回 { cx, cz, blocks: Uint8Array }（blocks buffer 已移交主线程）
   // extraContent：B51 世界清单（随请求下发，Worker 侧进缓存键——不读任何全局状态）
   generate(cx, cz, seed, biomeScale, extraContent) {
+    if (this.broken || !this.workers.length) return Promise.reject(new Error('TerrainWorker disposed'));
     const id = this._nextId++;
     const w = this.workers[this._rr++ % this.workers.length];
     return new Promise((resolve, reject) => {
@@ -42,9 +43,9 @@ export class TerrainWorkerClient {
   }
 
   dispose() {
+    // Build 65 R5：先 reject 全部在途请求再终止 Worker，避免 World.requestChunk 的 Promise 悬空
+    this._failAll('TerrainWorker disposed');
     for (const w of this.workers) w.terminate();
     this.workers = [];
-    this._pending.clear();
-    this.broken = true;
   }
 }

@@ -1013,4 +1013,199 @@ await isolated(async () => {
   ok(room.finaleDone === true, 'host 在末地且已候潮可完成听潮');
 });
 
+// ── client-network-boundary (Build 65 R5) ────────────────────────────────
+await isolated(async () => {
+  const { readFileSync } = await import('node:fs');
+  const { ok } = await import('./harness.mjs');
+  const { World } = await import('../src/core/World.js');
+  const { BlockRegistry } = await import('../src/core/BlockRegistry.js');
+  await import('../src/blocks/BlockDefs.js');
+  const { NetworkManager } = await import('../src/net/NetworkManager.js');
+  const { parseServerMessage, isNetBlockPos, isValidNetBlockId, NET_COORD_LIMIT } =
+    await import('../src/net/netMessage.js');
+  const { MSG } = await import('../server/protocol.js');
+
+  const stoneId = BlockRegistry.getId('stone');
+  const planksId = BlockRegistry.getId('oak_planks');
+
+  // ① 边界校验纯函数
+  ok(isNetBlockPos(0, 64, 0) && isNetBlockPos(-NET_COORD_LIMIT, 0, NET_COORD_LIMIT),
+    '合法整数坐标（含边界 ±30000000 与 y=0/255）通过');
+  ok(!isNetBlockPos(NaN, 64, 0) && !isNetBlockPos(0, 64, Infinity) && !isNetBlockPos(1.5, 64, 0) &&
+    !isNetBlockPos(0, -1, 0) && !isNetBlockPos(0, 256, 0) && !isNetBlockPos(NET_COORD_LIMIT + 1, 64, 0) &&
+    !isNetBlockPos('0', 64, 0),
+    'NaN/Infinity/小数/越界/字符串坐标一律拒绝');
+  ok(isValidNetBlockId(0) && isValidNetBlockId(255) && !isValidNetBlockId(-1) &&
+    !isValidNetBlockId(256) && !isValidNetBlockId(1.5) && !isValidNetBlockId('1'),
+    '方块 ID 只接受 0..255 整数');
+  ok(parseServerMessage(JSON.stringify({ t: 'block_change', x: 1, y: 2, z: 3, id: stoneId }))?.t === 'block_change',
+    '合法消息解析保持原样');
+
+  // ② World.setBlock 入口守卫
+  const w = new World(20261217);
+  w.generator = { seed: 20261217, biomeScale: null, generateChunk() {} };
+  ok(w.setBlock(NaN, 64, 0, stoneId) === false && w.setBlock(0, 64, Infinity, stoneId) === false &&
+    w.setBlock(0.5, 64, 0, stoneId) === false && w.setBlock(0, 64, 0, 999) === false &&
+    w.setBlock(0, 256, 0, stoneId) === false && w.setBlock(NET_COORD_LIMIT + 1, 64, 0, stoneId) === false,
+    'World.setBlock 拒绝 NaN/小数/越界坐标与非法 ID');
+  ok(w.chunks.size === 0 && w.modifiedBlocks.size === 0,
+    '非法写入不会建出 NaN 区块或污染账本');
+  ok(w.setBlock(0, 64, 0, stoneId) === true && w.getBlock(0, 64, 0) === stoneId,
+    '合法写入仍正常落区块与账本');
+
+  // ③ 网络 BLOCK_CHANGE / BLOCK_CHANGE_BATCH 校验（未就绪缓存也只留合法项）
+  const game = { world: w, redstone: null, chestScreen: null, tnt: null };
+  const net = new NetworkManager(game);
+  net._ready = false;
+  net._handle({ t: MSG.BLOCK_CHANGE, x: NaN, y: 64, z: 0, id: stoneId });
+  net._handle({ t: MSG.BLOCK_CHANGE, x: 0, y: 64, z: 0, id: 999 });
+  net._handle({ t: MSG.BLOCK_CHANGE, x: 1.5, y: 64, z: 0, id: stoneId });
+  net._handle({ t: MSG.BLOCK_CHANGE, x: 1, y: 64, z: 1, id: stoneId });
+  ok(net._pendingBlocks.length === 1 && net._pendingBlocks[0].x === 1,
+    '单条 block_change 只缓存合法坐标/ID');
+  net._handle({ t: MSG.BLOCK_CHANGE_BATCH, list: [
+    [2, 64, 2, planksId], [2.5, 64, 2, planksId], [3, 64, 2, 999], ['4', 64, 2, stoneId], [5, 64, 2, stoneId],
+  ] });
+  ok(net._pendingBlocks.length === 3, '批量 block_change 逐项丢弃非法项，合法项保留');
+  net.onWorldStarted();
+  ok(w.modifiedBlocks.get('1,64,1') === stoneId && w.modifiedBlocks.get('2,64,2') === planksId &&
+    w.modifiedBlocks.get('5,64,2') === stoneId && !w.modifiedBlocks.has('3,64,2') && !w.modifiedBlocks.has('4,64,2'),
+    '世界就绪后只落地合法方块修改');
+  const chunksBefore = w.chunks.size;
+  net.applyRemoteBlock(NaN, 64, 0, stoneId);
+  net.applyRemoteBlock(0, 64, 0, 999);
+  net.applyRemoteBlock(0, 64, 0, stoneId);
+  ok(w.chunks.size === chunksBefore && w.modifiedBlocks.get('1,64,1') === stoneId,
+    'applyRemoteBlock 非法参数不建新区块/不改账本');
+
+  // ④ 容器 / 熔炉任意坐标不建账本
+  net._applyContainer({ x: NaN, y: 64, z: 0, items: new Array(27).fill(null) });
+  net._applyContainer({ x: 0, y: -1, z: 0, items: new Array(27).fill(null) });
+  ok(w.containers.size === 0, '非法坐标的 container 消息不建容器账本');
+  net._applyContainer({ x: 2, y: 64, z: 3, items: new Array(27).fill(null) });
+  ok(w.getContainer(2, 64, 3)?.length === 27, '合法坐标的 container 消息正常落地');
+  net._applyFurnace({ x: 2, y: NaN, z: 3, input: null, fuel: null, output: null });
+  net._applyFurnace({ x: 2, y: 64.5, z: 3, input: null, fuel: null, output: null });
+  ok(w.furnaces.size === 0, '非法坐标的 furnace 消息不建熔炉账本');
+  net._applyFurnace({ x: 2, y: 64, z: 3, input: null, fuel: null, output: null, burnTime: 0, burnMax: 0, cookTime: 0 });
+  ok(w.furnaces.has('2,64,3'), '合法坐标的 furnace 消息正常落地');
+
+  // ⑤ on/off 多监听 + connect/close 清空 pending
+  const handlers = new NetworkManager({});
+  const fired = [];
+  const h1 = () => fired.push('a');
+  const h2 = () => fired.push('b');
+  handlers.on('evt', h1);
+  handlers.on('evt', h2);
+  handlers._emit('evt', null);
+  ok(fired.join('') === 'ab', 'on 同类型多监听全部触发（不再单 handler 覆盖）');
+  handlers.off('evt', h1);
+  handlers._emit('evt', null);
+  ok(fired.join('') === 'abb', 'off(type, fn) 只移除指定监听');
+  handlers.off('evt');
+  handlers._emit('evt', null);
+  ok(fired.join('') === 'abb', 'off(type) 清空该类型全部监听');
+
+  class FakeSocket {
+    constructor(url) { this.url = url; this.readyState = 0; this.closed = false; }
+    close() { this.closed = true; }
+    send() {}
+  }
+  globalThis.WebSocket = FakeSocket;
+  const gameStub = { finaleInfo: null };
+  const conn = new NetworkManager(gameStub);
+  conn._pendingProfile = { position: { x: 1 } };
+  conn._pendingJournalMarkers = [{ id: 'x' }];
+  conn._pendingJournalAdds = [{ id: 'x' }];
+  conn._pendingWaymarks = { '1,2': { stage: 1 } };
+  conn._pendingRaces = { tracks: [], records: [] };
+  conn._pendingBlueprints = [{}];
+  conn._pendingRuins = { 'overworld:1:2': {} };
+  conn._pendingBlocks = [{ x: 1, y: 64, z: 1, id: stoneId }];
+  conn._pendingContainers = [{ x: 1, y: 64, z: 1, items: [] }];
+  conn._pendingDrops = [{ type: 'spawn', msg: {} }];
+  conn._pendingMobs = [{ id: 1 }];
+  conn._pendingPlayers = [{ id: 2 }];
+  conn._pendingOpen = [{ type: 'x', data: {} }];
+  conn.connect('ws://example.invalid', 'Me');
+  ok(conn._pendingProfile === null && conn._pendingJournalMarkers === null &&
+    conn._pendingJournalAdds.length === 0 && conn._pendingWaymarks === null &&
+    conn._pendingRaces === null && conn._pendingBlueprints === null && conn._pendingRuins === null &&
+    conn._pendingBlocks.length === 0 && conn._pendingContainers.length === 0 &&
+    conn._pendingDrops.length === 0 && conn._pendingMobs.length === 0 &&
+    conn._pendingPlayers.length === 0 && conn._pendingOpen.length === 0,
+    'connect() 清空上一连接的 pending 缓存与共享账本队列');
+  conn._pendingBlocks.push({ x: 1, y: 64, z: 1, id: stoneId });
+  conn._pendingProfile = { position: { x: 2 } };
+  conn.close();
+  ok(conn._pendingBlocks.length === 0 && conn._pendingProfile === null && conn._pendingRaces === null,
+    'close() 同时清空 pending 缓存');
+
+  // ⑥ Worker 客户端 dispose：reject 在途请求与后续新请求
+  class FakeWorker {
+    constructor(url, opts) {
+      this.url = String(url); this.opts = opts; this.onmessage = null; this.onerror = null;
+      this.terminated = false; this.messages = [];
+      FakeWorker.instances.push(this);
+    }
+    postMessage(msg, transfer) { this.messages.push({ msg, transfer }); }
+    terminate() { this.terminated = true; }
+  }
+  FakeWorker.instances = [];
+  globalThis.Worker = FakeWorker;
+  const { TerrainWorkerClient } = await import('../src/workers/TerrainWorkerClient.js');
+  const { MeshWorkerClient } = await import('../src/workers/MeshWorkerClient.js');
+  const tc = new TerrainWorkerClient(1);
+  let terrErr = null;
+  const tp = tc.generate(0, 0, 1, null, null).catch((e) => { terrErr = e; });
+  tc.dispose();
+  await tp;
+  ok(terrErr instanceof Error && /disposed/.test(terrErr.message),
+    'TerrainWorkerClient.dispose reject 在途请求（Promise 不再悬空）');
+  ok(FakeWorker.instances.at(-1)?.terminated === true, 'TerrainWorkerClient.dispose 终止 Worker');
+  let terrAfter = null;
+  await tc.generate(1, 1, 1, null, null).catch((e) => { terrAfter = e; });
+  ok(terrAfter instanceof Error, '已销毁的 TerrainWorkerClient 拒绝新请求');
+  const mc = new MeshWorkerClient([], 1);
+  let meshErr = null;
+  const mp = mc.build(0, 0, new Uint8Array(4), new Uint8Array(4), new Uint8Array(4), null, {}, 1)
+    .catch((e) => { meshErr = e; });
+  mc.dispose();
+  await mp;
+  ok(meshErr instanceof Error && /disposed/.test(meshErr.message),
+    'MeshWorkerClient.dispose reject 在途请求');
+  let meshAfter = null;
+  await mc.build(0, 0, new Uint8Array(4), new Uint8Array(4), new Uint8Array(4), null, {}, 1)
+    .catch((e) => { meshAfter = e; });
+  ok(meshAfter instanceof Error, '已销毁的 MeshWorkerClient 拒绝新请求');
+
+  // ⑦ Game.applyDimensionWorld 识别过期 start
+  const { Game } = await import('../src/player/Game.js');
+  const staleCalls = [];
+  const fakeGame = Object.assign(Object.create(Game.prototype), {
+    running: true,
+    world: { dimension: 'overworld' },
+    _dimSwitchJob: null,
+    start: async () => false,
+    _composeSwitchLoadData: () => ({ gamemode: 'creative', seed: 1, cheatsEnabled: false }),
+    _afterPortalArrival: () => staleCalls.push('arrival'),
+    chatBox: { add: () => staleCalls.push('chat') },
+  });
+  const applied = await Game.prototype.applyDimensionWorld.call(
+    fakeGame, 'nether', [], [], { x: 1, z: 2, portal: 'nether' });
+  ok(applied === false && staleCalls.length === 0,
+    'applyDimensionWorld 识别过期 start：不执行到达/建门/聊天');
+
+  // ⑧ main.js 联机启动守卫接线
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  ok(mainSrc.includes('const started = await game.start(mode, seed, null, 0, false, true, { biomeScale, extraContent });'),
+    'main.js 联机世界启动检查 game.start 返回值');
+  ok(/if \(!started \|\| seq !== networkStartSeq\) return false;/.test(mainSrc),
+    'main.js 用代次 + start 结果双重门控旧 handler');
+  ok((mainSrc.match(/startNetworkWorld\(msg\)/g) || []).length >= 2,
+    'world_info 与 restart_world 共用同一启动守卫');
+  ok(/Promise\.resolve\(applied\)[\s\S]{0,240}?\.then\([\s\S]{0,240}?\.catch\(/.test(mainSrc),
+    'dimension_world 无论是否带 recoveryId 都挂 catch');
+});
+
 finish('net-tooling');
