@@ -164,6 +164,10 @@ export class ChunkMeshBuilder {
     this._colR = new Uint8Array(4);
     this._colG = new Uint8Array(4);
     this._colB = new Uint8Array(4);
+    // Build 65 R7：逐面 AO/光照 scratch（原 _collectData 每个候选面 new 3 个数组）
+    this._faceAO = [0, 0, 0, 0];
+    this._faceSky = [0, 0, 0, 0];
+    this._faceBlk = [0, 0, 0, 0];
     this._curChunk = null;
     this._opaqueLUT = new Uint8Array(256);
     // B39 U-1：贪心合并 scratch（切片平面格数上界 4096，跨构建复用不分配）
@@ -196,6 +200,9 @@ export class ChunkMeshBuilder {
     this._colR = null;
     this._colG = null;
     this._colB = null;
+    this._faceAO = null;
+    this._faceSky = null;
+    this._faceBlk = null;
     this._opaqueLUT = null;
     this._greedyPlane = null;
     this._greedyUsed = null;
@@ -446,6 +453,9 @@ export class ChunkMeshBuilder {
     // 此前主循环内联的 light 面直接引用 yOff 但从未定义——含发光方块（火把/荧石等）
     // 的 chunk 一旦重建就 ReferenceError，rAF 链断裂画面冻结（阶段 9 修复）。
     const yOff = 0.001;
+    const a = this._faceAO;
+    const skyV = this._faceSky;
+    const blkV = this._faceBlk;
 
     for (let y = 0; y < CHUNK_HEIGHT; y++) {
       for (let z = 0; z < CHUNK_SIZE; z++) {
@@ -529,9 +539,7 @@ export class ChunkMeshBuilder {
             const faceLight = FACE_LIGHT[f];
 
             // 逐顶点 AO + 平滑体素光照：面外相邻层的 侧1/侧2/对角 三格
-            const a = [0, 0, 0, 0];
-            const skyV = [0, 0, 0, 0];
-            const blkV = [0, 0, 0, 0];
+            a[0] = a[1] = a[2] = a[3] = 0;
             // B60 R2：逐角颜色——采样集与平滑光照完全一致，只统计「有方块光且已染色」的格子
             const colR = this._colR, colG = this._colG, colB = this._colB;
             const acc = this._acc;

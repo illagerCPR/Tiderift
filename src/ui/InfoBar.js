@@ -38,6 +38,8 @@ export class InfoBar {
     this._biomeCache = new Map();
     this._buildingCheckAt = 0;
     this._building = null;
+    // Build 65 R7：缓存上一次写入的文本，只在内容变化时写 DOM（原每帧写全部行）
+    this._textCache = { coord: '', biome: '', time: '', target: '', building: '', rtt: '' };
   }
 
   show() { this.el.style.display = 'block'; }
@@ -55,23 +57,32 @@ export class InfoBar {
     const x = at.x;
     const y = at.y;
     const z = at.z;
-    this.coordLine.textContent = `XYZ: ${x.toFixed(2)} / ${y.toFixed(2)} / ${z.toFixed(2)}`;
+    const coordText = `XYZ: ${x.toFixed(2)} / ${y.toFixed(2)} / ${z.toFixed(2)}`;
+    if (this._textCache.coord !== coordText) {
+      this._textCache.coord = coordText;
+      this.coordLine.textContent = coordText;
+    }
 
     // 生物群系全维度显示：维度生成器自带 biomeNames 名表（主世界走 biomes.js 的 BiomeNames）；
     // 非主世界额外前缀"维度: X ｜"
     const biome = generator.getBiome(x, z);
     const biomeLabel = generator.biomeNames ? generator.biomeNames[biome] : BiomeNames[biome];
-    this.biomeLine.textContent = dimensionName
+    const biomeText = dimensionName
       ? t('维度: {d} ｜ 生物群系: {b}', { d: t(dimensionName), b: biomeLabel ? t(biomeLabel) : t('未知') })
       : t('生物群系: {b}', { b: biomeLabel ? t(biomeLabel) : t('未知') });
+    if (this._textCache.biome !== biomeText) {
+      this._textCache.biome = biomeText;
+      this.biomeLine.textContent = biomeText;
+    }
 
     if (sky) {
+      let timeText;
       if (sky.dimDef && sky.dimDef.sky && sky.dimDef.sky.polarDay) {
         // 永昼维度（天域）：太阳恒亮无时钟语义
-        this.timeLine.textContent = t('时间: 永昼');
+        timeText = t('时间: 永昼');
       } else if (sky.dimDef && sky.dimDef.noDayCycle) {
         // 无昼夜维度（下界/末地）：时钟无意义
-        this.timeLine.textContent = t('时间: 无昼夜');
+        timeText = t('时间: 无昼夜');
       } else {
         // 局部变量命名 timeVal——避开 i18n 的 t()（Build 5，遮蔽会让 t('...') 命中数字报错）
         const timeVal = sky.time;
@@ -80,15 +91,24 @@ export class InfoBar {
         const mm = totalMinutes % 60;
         const hhStr = String(hh).padStart(2, '0');
         const mmStr = String(mm).padStart(2, '0');
-        this.timeLine.textContent = t('时间: {t}', { t: `${hhStr}:${mmStr}` });
+        timeText = t('时间: {t}', { t: `${hhStr}:${mmStr}` });
+      }
+      if (this._textCache.time !== timeText) {
+        this._textCache.time = timeText;
+        this.timeLine.textContent = timeText;
       }
     }
 
+    let targetText;
     if (crosshairInfo) {
       const label = crosshairInfo.type === 'mob' ? t('准星实体') : t('准星方块');
-      this.targetLine.textContent = `${label}: ${crosshairInfo.displayName}`;
+      targetText = `${label}: ${crosshairInfo.displayName}`;
     } else {
-      this.targetLine.textContent = '';
+      targetText = '';
+    }
+    if (this._textCache.target !== targetText) {
+      this._textCache.target = targetText;
+      this.targetLine.textContent = targetText;
     }
 
     // W2：所处建筑（0.5s 节流；荒野隐藏该行）
@@ -99,20 +119,28 @@ export class InfoBar {
       this._building = (sm && sm.structureNameAt) ? sm.structureNameAt(x, z) : null;
     }
     if (this._building) {
-      this.buildingLine.style.display = 'block';
-      this.buildingLine.textContent = t('建筑: {b}', { b: t(this._building) });
+      if (this.buildingLine.style.display !== 'block') this.buildingLine.style.display = 'block';
+      const buildingText = t('建筑: {b}', { b: t(this._building) });
+      if (this._textCache.building !== buildingText) {
+        this._textCache.building = buildingText;
+        this.buildingLine.textContent = buildingText;
+      }
     } else {
-      this.buildingLine.style.display = 'none';
+      if (this.buildingLine.style.display !== 'none') this.buildingLine.style.display = 'none';
     }
 
     if (rttMs != null) {
-      this.rttLine.style.display = 'block';
+      if (this.rttLine.style.display !== 'block') this.rttLine.style.display = 'block';
       // 阶段11：抖动可测时显示 ± 部分（jitter 为相邻 RTT 样本差的 EMA，向上取整）
-      this.rttLine.textContent = rttJitterMs != null
+      const rttText = rttJitterMs != null
         ? t('网络: {v}', { v: `${Math.round(rttMs)}ms ±${Math.ceil(rttJitterMs)}ms` })
         : t('网络: {v}', { v: `${Math.round(rttMs)}ms` });
+      if (this._textCache.rtt !== rttText) {
+        this._textCache.rtt = rttText;
+        this.rttLine.textContent = rttText;
+      }
     } else {
-      this.rttLine.style.display = 'none';
+      if (this.rttLine.style.display !== 'none') this.rttLine.style.display = 'none';
     }
   }
 }

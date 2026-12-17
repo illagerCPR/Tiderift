@@ -27,6 +27,10 @@ let arrowMat = null;
 let skullGeo = null;
 let skullMat = null;
 let galeMat = null;
+// Build 65 R7：箭矢逐帧运动/命中检测复用 scratch（原每帧每箭 clone 3 次 Vector3）
+const _arrowOld = new THREE.Vector3();
+const _arrowSeg = new THREE.Vector3();
+const _arrowDir = new THREE.Vector3();
 
 export class Projectiles {
   constructor(game) {
@@ -149,13 +153,13 @@ export class Projectiles {
       if (a.life <= 0) { this.despawnArrow(i); continue; }
       if (a.stuck) continue; // 钉在方块上直到寿命尽
       a.vel.y -= 12 * dt;
-      const old = a.pos.clone();
+      const old = _arrowOld.copy(a.pos);
       a.pos.addScaledVector(a.vel, dt);
       // 命中怪：整段位移作射线（球体口径同近战）
-      const seg = new THREE.Vector3().subVectors(a.pos, old);
+      const seg = _arrowSeg.subVectors(a.pos, old);
       const segLen = seg.length();
       if (segLen > 0 && g.mobManager) {
-        const dirN = seg.clone().normalize();
+        const dirN = _arrowDir.copy(seg).divideScalar(segLen);
         const mh = g.mobManager.findMobByRay(old, dirN, segLen + 0.2);
         if (mh && !mh.mob.dead) {
           if (!a.remote) g.mobManager.attackMob(old, dirN, segLen + 0.2, a.dmg || 6); // 伤害随蓄力；远端视觉箭不结算（射端权威）

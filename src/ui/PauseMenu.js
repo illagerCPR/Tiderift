@@ -190,6 +190,6 @@ export class PauseMenu {
   }
 
   dispose() {
-    if (this._unbindLocale) this._unbindLocale();
+    if (this._unbindLocale) { this._unbindLocale(); this._unbindLocale = null; }
   }
 }

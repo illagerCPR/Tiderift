@@ -187,6 +187,9 @@ export class Sky {
     // 本 update 每帧重算天色自动回落（零还原动作，零持久化）
     this.finaleOverride = null;
     this._finaleColor = new THREE.Color();
+    // Build 65 R7：每帧天空插值复用 scratch（原每帧 sampleSkyStops/sunHaloColor/clone 分配）
+    this._skyStopsOut = { zenith: [0, 0, 0], horizon: [0, 0, 0] };
+    this._haloOut = [0, 0, 0];
   }
 
   // 套用维度档案：固定天空色 / 天体显隐 / 云层高度与显隐（不改变太阳角度计算）
@@ -304,7 +307,8 @@ export class Sky {
       this.zenithColor.setRGB(prof.zenith[0], prof.zenith[1], prof.zenith[2]);
       this.horizonColor.setRGB(prof.horizon[0], prof.horizon[1], prof.horizon[2]);
     } else if (this._gradientOn && !this._fixedColor) {
-      const [z, h] = sampleSkyStops(SKY_STOPS, this.time);
+      sampleSkyStops(SKY_STOPS, this.time, this._skyStopsOut);
+      const z = this._skyStopsOut.zenith, h = this._skyStopsOut.horizon;
       this.zenithColor.setRGB(z[0], z[1], z[2]);
       this.horizonColor.setRGB(h[0], h[1], h[2]);
     } else {
@@ -337,7 +341,7 @@ export class Sky {
       const nearHorizon = Math.max(0, 1 - dirY / 0.30);
       if (halo) {
         m.uHaloDir.value.copy(this.sunLight.position);
-        const hc = sunHaloColor(sunH);
+        const hc = sunHaloColor(sunH, this._haloOut);
         m.uHaloColor.value.setRGB(hc[0], hc[1], hc[2]);
         m.uHaloStrength.value = (0.22 + 0.78 * nearHorizon) * Math.min(1, Math.max(0, sunH / 0.06));
       } else {
@@ -372,7 +376,7 @@ export class Sky {
       }
     }
     const localT = (t - prev.t) / (next.t - prev.t);
-    return prev.color.clone().lerp(next.color, localT);
+    return this._tmpColor.copy(prev.color).lerp(next.color, localT);
   }
 
   isDay() {

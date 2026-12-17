@@ -48,6 +48,7 @@ class AudioEngine {
     this.musicEnabled = true;
     this.noiseBuf = null;  // 1s 白噪声缓存
     this._unlockWired = false;
+    this._unlockHandlers = null;
   }
 
   // 首次用户手势后创建/恢复 AudioContext（幂等，可反复调用）
@@ -59,7 +60,14 @@ class AudioEngine {
         this.ctx = new AC();
         this._buildGraph();
       }
-      if (this.ctx.state === 'suspended') this.ctx.resume();
+      if (this.ctx.state === 'suspended') {
+        const resuming = this.ctx.resume();
+        // resume() 返回 Promise：拒绝不应变成未处理拒绝；未进入 running 时保留手势监听等下一下
+        if (resuming && typeof resuming.then === 'function') {
+          resuming.then(() => this._maybeRemoveUnlockHandlers()).catch(() => {});
+        }
+      }
+      this._maybeRemoveUnlockHandlers();
     } catch { /* 无音频设备等忽略 */ }
   }
 
@@ -68,8 +76,19 @@ class AudioEngine {
     if (this._unlockWired || typeof document === 'undefined') return;
     this._unlockWired = true;
     const handler = () => this.unlock();
+    this._unlockHandlers = { handler };
     document.addEventListener('pointerdown', handler, true);
     document.addEventListener('keydown', handler, true);
+  }
+
+  // 解锁成功（ctx 进入 running）后解绑 document 级手势监听——不再常驻
+  _maybeRemoveUnlockHandlers() {
+    if (!this._unlockHandlers || typeof document === 'undefined') return;
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const { handler } = this._unlockHandlers;
+    this._unlockHandlers = null;
+    document.removeEventListener('pointerdown', handler, true);
+    document.removeEventListener('keydown', handler, true);
   }
 
   _buildGraph() {

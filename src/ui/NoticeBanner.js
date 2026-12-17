@@ -3,7 +3,7 @@
 // 新建型 UI：Game.start 创建、_disposeWorld 移除；每帧由 Game.update 调 update(dt)，
 // 暂停时 Game 仍调用（横幅继续播完，不冻结）。
 import { createNoticeQueue, pushNotice, stepNoticeQueue } from '../core/NoticeQueue.js';
-import { anchorToSide } from './direction.js'; // B63：RTL 时横幅换到左上角
+import { anchorToSide, releaseAnchor } from './direction.js'; // B63：RTL 时横幅换到左上角
 
 const KIND_STYLE = {
   achievement: { accent: '#e2c168', title: '#f0d489', bg: 'rgba(24, 20, 14, 0.92)', border: '#8a7433' },
@@ -94,6 +94,7 @@ export class NoticeBanner {
 
   dispose() {
     this.clear();
+    releaseAnchor(this.el);
     this.el.remove();
   }
 }

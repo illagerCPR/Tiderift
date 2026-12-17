@@ -36,8 +36,14 @@ export const DEFAULT_SETTINGS = {
 export const GFX_ORDER = ['off', 'basic', 'full'];
 export const GFX_LABELS = { off: '关闭', basic: '基础', full: '完整' };
 
-const PARTICLE_SCALE = { all: 1, decreased: 0.5, minimal: 0.15 };
+const PARTICLE_SCALE = Object.freeze({ all: 1, decreased: 0.5, minimal: 0.15 });
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+// 非法数字（NaN/Infinity/字符串）一律回落默认值——防止损坏的设置把 NaN 写进渲染参数
+const finiteClamped = (v, lo, hi, fallback) => {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
+  return clamp(Math.round(v), lo, hi);
+};
+const isParticleMode = (v) => typeof v === 'string' && Object.prototype.hasOwnProperty.call(PARTICLE_SCALE, v);
 
 export function loadSettings() {
   const s = { ...DEFAULT_SETTINGS };
@@ -45,17 +51,17 @@ export function loadSettings() {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const saved = JSON.parse(raw);
-      if (typeof saved === 'object' && saved) {
-        if (saved.renderDistance !== undefined) s.renderDistance = clamp(Math.round(saved.renderDistance), 2, 12);
-        if (saved.fov !== undefined) s.fov = clamp(Math.round(saved.fov), 60, 110);
-        if (saved.brightness !== undefined) s.brightness = clamp(Math.round(saved.brightness), 0, 100);
+      if (typeof saved === 'object' && saved && !Array.isArray(saved)) {
+        if (saved.renderDistance !== undefined) s.renderDistance = finiteClamped(saved.renderDistance, 2, 12, s.renderDistance);
+        if (saved.fov !== undefined) s.fov = finiteClamped(saved.fov, 60, 110, s.fov);
+        if (saved.brightness !== undefined) s.brightness = finiteClamped(saved.brightness, 0, 100, s.brightness);
         if (saved.clouds !== undefined) s.clouds = !!saved.clouds;
-        if (PARTICLE_SCALE[saved.particles]) s.particles = saved.particles;
+        if (isParticleMode(saved.particles)) s.particles = saved.particles;
         if (saved.phenomena !== undefined) s.phenomena = !!saved.phenomena;
         if (saved.smoothLighting !== undefined) s.smoothLighting = !!saved.smoothLighting;
         if (saved.viewBobbing !== undefined) s.viewBobbing = !!saved.viewBobbing;
         if (saved.autoJump !== undefined) s.autoJump = !!saved.autoJump;
-        if (saved.sensitivity !== undefined) s.sensitivity = clamp(Math.round(saved.sensitivity), 30, 200);
+        if (saved.sensitivity !== undefined) s.sensitivity = finiteClamped(saved.sensitivity, 30, 200, s.sensitivity);
         if (GFX_ORDER.includes(saved.gfx)) s.gfx = saved.gfx;
         if (saved.gfxBloom !== undefined) s.gfxBloom = !!saved.gfxBloom;
         if (saved.gfxGodRays !== undefined) s.gfxGodRays = !!saved.gfxGodRays;
@@ -64,7 +70,7 @@ export function loadSettings() {
         if (saved.gfxSoftShadow !== undefined) s.gfxSoftShadow = !!saved.gfxSoftShadow;
         if (saved.gfxColoredLight !== undefined) s.gfxColoredLight = !!saved.gfxColoredLight;
         if (saved.sound !== undefined) s.sound = !!saved.sound;
-        if (saved.volume !== undefined) s.volume = clamp(Math.round(saved.volume), 0, 100);
+        if (saved.volume !== undefined) s.volume = finiteClamped(saved.volume, 0, 100, s.volume);
         if (saved.music !== undefined) s.music = !!saved.music;
         if (LOCALES.some(l => l.id === saved.language)) s.language = saved.language;
       }
@@ -117,7 +123,7 @@ export function applySettings(game) {
   RenderQuality.smoothLighting = s.smoothLighting;
   RenderQuality.aoEnabled = s.smoothLighting; // AO 随平滑光照开关联动（与原版"平滑光照"语义一致）
   // 粒子密度
-  const ds = PARTICLE_SCALE[s.particles] ?? 1;
+  const ds = isParticleMode(s.particles) ? PARTICLE_SCALE[s.particles] : 1;
   if (game.particles) game.particles.densityScale = ds;
   if (game.fireParticles) game.fireParticles.densityScale = ds;
   // 光照增强档位能力表（B59 R1 收口：门控真相在 LightingModel.GFX_TIERS，不再散落硬编码）

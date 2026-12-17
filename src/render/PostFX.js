@@ -120,6 +120,9 @@ export class PostFX {
     // reflectionEnabled 由 Game 逐帧写（设置子开关 ∧ 完整档 ∧ 未入水 ∧ 主世界）
     this.reflection = new PlanarReflection(renderer);
     this.reflectionEnabled = false;
+    // Build 65 R7：每帧体积光/亮源掩码复用 scratch（原每帧 new Vector3/Color）
+    this._godRayVec = new THREE.Vector3();
+    this._oldClearColor = new THREE.Color();
   }
 
   // 惰性构建 composer（首次启用"完整"档才付出构建成本）
@@ -198,7 +201,7 @@ export class PostFX {
     }
     const useMoon = sky.sunLight.position.y <= 0;
     const obj = useMoon ? sky.moon : sky.sun;
-    const v = obj.position.clone().project(camera);
+    const v = this._godRayVec.copy(obj.position).project(camera);
     // 太阳/月亮不在视锥内（含少量出屏余量）则不产生光柱
     if (v.z > 1 || Math.abs(v.x) > 1.3 || Math.abs(v.y) > 1.3) {
       this.godRaysPass.enabled = false;
@@ -220,7 +223,7 @@ export class PostFX {
     const oldOverride = scene.overrideMaterial;
     const oldRT = r.getRenderTarget();
     const oldAutoClear = r.autoClear;
-    const oldClearColor = new THREE.Color();
+    const oldClearColor = this._oldClearColor;
     r.getClearColor(oldClearColor);
     const oldClearAlpha = r.getClearAlpha();
     try {

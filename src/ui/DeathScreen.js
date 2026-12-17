@@ -27,6 +27,7 @@ export class DeathScreen {
     title.textContent = t('你死了！');
     title.style.cssText = 'font-size:30px; font-weight:bold; color:#ff6666; text-shadow:2px 2px 0 #000; letter-spacing:4px; margin-bottom:12px;';
     panel.appendChild(title);
+    this.title = title;
 
     this.respawnBtn = this._mkBtn('重生');
     this.spectateBtn = this._mkBtn('观战其他玩家');
@@ -97,6 +98,6 @@ export class DeathScreen {
   }
 
   dispose() {
-    if (this._unbindLocale) this._unbindLocale();
+    if (this._unbindLocale) { this._unbindLocale(); this._unbindLocale = null; }
   }
 }

@@ -1,5 +1,5 @@
 // ChatBox.js -- 联机聊天框：消息滚动显示 + T 键打开输入
-import { anchorToSide, autoDirection } from './direction.js'; // B63：RTL 镜像 + 消息 bidi
+import { anchorToSide, autoDirection, releaseAnchor } from './direction.js'; // B63：RTL 镜像 + 消息 bidi
 export class ChatBox {
   constructor(game, onSend) {
     this.game = game;
@@ -110,6 +110,7 @@ export class ChatBox {
     const input = this.input;
     this.input = null;
     input.remove();
+    releaseAnchor(input);
     const g = this.game;
     // 打开期间若别的模态界面已起来（暂停/死亡），不要用聊天前的旧状态把它们覆盖掉；
     // 普通容器界面只保持 controls 关闭，paused 仍恢复为打开前的值。
@@ -128,6 +129,7 @@ export class ChatBox {
   dispose() {
     this.close();
     document.removeEventListener('keydown', this._onKey);
+    releaseAnchor(this.el);
     this.el.remove();
   }
 }

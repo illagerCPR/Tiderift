@@ -180,4 +180,58 @@ assert('SVG atlas 纹理与 canvas 由 buildAtlas 局部创建，UV 查询只保
 assert('PanoramaBake 成功或失败退出都会释放网格 builder 与图集',
   panorama.includes('builder?.dispose();') && panorama.includes('atlasTexture.dispose();') &&
   panorama.includes('builder.dispose();') && panorama.includes('finally {'));
+// ── Build 65 R7：资源释放（暂停/死亡界面、掉落物、锚点）──────────────────
+{
+  const pauseSrc = read('src/ui/PauseMenu.js');
+  const deathSrc = read('src/ui/DeathScreen.js');
+  assert('DeathScreen 构造即保存 this.title（语言切换重绘不会读 undefined）',
+    deathSrc.includes('this.title = title;'));
+  assert('PauseMenu.dispose 解绑 locale 监听并清引用',
+    /dispose\(\) \{\s*if \(this\._unbindLocale\) \{ this\._unbindLocale\(\); this\._unbindLocale = null; \}/.test(pauseSrc));
+  assert('DeathScreen.dispose 解绑 locale 监听并清引用',
+    /dispose\(\) \{\s*if \(this\._unbindLocale\) \{ this\._unbindLocale\(\); this\._unbindLocale = null; \}/.test(deathSrc));
+  assert('Game._disposeWorld 对 PauseMenu/DeathScreen 先 dispose 再摘 DOM',
+    game.includes('this.pauseMenu.dispose(); this.pauseMenu.el.remove();') &&
+    game.includes('this.deathScreen.dispose(); this.deathScreen.el.remove();'));
+
+  const mmSrc = read('src/entity/MobManager.js');
+  assert('掉落物移除统一收口到 _disposeDropResources',
+    count(mmSrc, 'this._disposeDropResources(') >= 6);
+  assert('异步模板迟到时丢弃克隆材质（drop 已不在场则不挂）',
+    mmSrc.includes('if (drop.mesh !== group)') && mmSrc.includes('disposeForEntity(inner)'));
+  const { MobManager } = await import('../src/entity/MobManager.js');
+  const mm = Object.create(MobManager.prototype);
+  const removed = [];
+  const disposed = [];
+  mm.scene = { remove: (o) => { removed.push(o); } };
+  const child = { isMesh: true, material: { dispose: () => disposed.push('entityMat') } };
+  const inner = { traverse(fn) { fn(this); fn(child); } };
+  const drop = {
+    mesh: { id: 'group' },
+    inner,
+    countSprite: { material: { dispose: () => disposed.push('countMat') } },
+    fallbackMesh: { geometry: { dispose: () => disposed.push('fallbackGeo') } },
+    shadow: {},
+  };
+  const dropMeshRef = drop.mesh;
+  mm.mobs = []; mm._bosses = [];
+  mm.mobRigs = new Map(); mm.mobMaterials = new Map(); mm.mobTextures = new Map();
+  mm.droppedItems = [drop]; mm._pendingPickup = new Map();
+  mm.dispose();
+  assert('MobManager.dispose 释放掉落物克隆材质/数量角标材质/兜底几何并从 scene 移除',
+    removed.includes(dropMeshRef) &&
+    ['entityMat', 'countMat', 'fallbackGeo'].every((t) => disposed.filter((x) => x === t).length === 1) &&
+    drop.mesh === null && drop.inner === null && drop.countSprite === null && drop.fallbackMesh === null && drop.shadow === null,
+    JSON.stringify({ removed: removed.length, disposed }));
+  mm.droppedItems = [drop]; // 已清理 → 重复释放不重复 dispose
+  mm.dispose();
+  assert('掉落物重复清理幂等（不重复 dispose）',
+    disposed.length === 3, JSON.stringify(disposed));
+
+  const chatSrc = read('src/ui/ChatBox.js');
+  const noticeSrc = read('src/ui/NoticeBanner.js');
+  assert('ChatBox 关闭输入框/销毁聊天框时释放 direction 锚点',
+    chatSrc.includes('releaseAnchor(input)') && chatSrc.includes('releaseAnchor(this.el)'));
+  assert('NoticeBanner 销毁时释放 direction 锚点', noticeSrc.includes('releaseAnchor(this.el)'));
+}
 finish('leak-guards');

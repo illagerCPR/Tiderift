@@ -218,6 +218,8 @@ export class Hud {
     this.xpBar.style.display = 'none';
     this.crosshair.style.display = 'none';
     this.armorRow.style.display = 'none';
+    // Build 65 R7：按状态签名缓存 HUD 图标行/文本，避免每帧重建 20+ DOM 与重复写样式
+    this._hudCache = { hearts: null, foods: null, armor: null, air: null, xpPct: null, xpLevel: null };
   }
 
   // 水下滤镜开关（Game.update 按 inWater 每帧调用，on=false 时淡出）
@@ -392,46 +394,65 @@ export class Hud {
     this.crosshair.style.display = 'block';
     
     // 血量（10 颗心，每颗 2 点；佩戴原初纹章时为基岩心形）
-    this.hearts.innerHTML = '';
-    for (let i = 0; i < 10; i++) {
-      const v = player.health - i * 2;
-      const filled = v >= 2;
-      const half = v === 1;
-      const img = document.createElement('div');
-      img.innerHTML = this.heartSvg(filled, half, player.emblemWorn);
-      img.style.cssText = 'width: 16px; height: 16px;';
-      this.hearts.appendChild(img);
+    const heartsKey = player.health + '|' + (player.emblemWorn ? 1 : 0);
+    if (this._hudCache.hearts !== heartsKey) {
+      this._hudCache.hearts = heartsKey;
+      this.hearts.innerHTML = '';
+      for (let i = 0; i < 10; i++) {
+        const v = player.health - i * 2;
+        const filled = v >= 2;
+        const half = v === 1;
+        const img = document.createElement('div');
+        img.innerHTML = this.heartSvg(filled, half, player.emblemWorn);
+        img.style.cssText = 'width: 16px; height: 16px;';
+        this.hearts.appendChild(img);
+      }
     }
     
     // 饥饿
-    this.foods.innerHTML = '';
-    for (let i = 0; i < 10; i++) {
-      const v = player.food - i * 2;
-      const filled = v >= 2;
-      const half = v === 1;
-      const img = document.createElement('div');
-      img.innerHTML = this.foodSvg(filled, half);
-      img.style.cssText = 'width: 16px; height: 16px;';
-      this.foods.appendChild(img);
+    const foodsKey = String(player.food);
+    if (this._hudCache.foods !== foodsKey) {
+      this._hudCache.foods = foodsKey;
+      this.foods.innerHTML = '';
+      for (let i = 0; i < 10; i++) {
+        const v = player.food - i * 2;
+        const filled = v >= 2;
+        const half = v === 1;
+        const img = document.createElement('div');
+        img.innerHTML = this.foodSvg(filled, half);
+        img.style.cssText = 'width: 16px; height: 16px;';
+        this.foods.appendChild(img);
+      }
     }
     
     // 经验
     this.xpBar.style.display = 'block';
     const need = player.xpLevel * 10 + 10;
-    this.xpFill.style.width = `${(player.xp / need) * 100}%`;
-    this.xpText.textContent = player.xpLevel;
+    const xpPct = `${(player.xp / need) * 100}%`;
+    if (this._hudCache.xpPct !== xpPct) {
+      this._hudCache.xpPct = xpPct;
+      this.xpFill.style.width = xpPct;
+    }
+    if (this._hudCache.xpLevel !== player.xpLevel) {
+      this._hudCache.xpLevel = player.xpLevel;
+      this.xpText.textContent = player.xpLevel;
+    }
 
     // 盔甲（10 盾，每盾 2 点；为 0 隐藏整行）
     if (player.armor > 0) {
       this.armorRow.style.display = 'flex';
-      this.armorRow.innerHTML = '';
-      for (let i = 0; i < 10; i++) {
-        const v = player.armor - i * 2;
-        if (v <= 0) break;
-        const img = document.createElement('div');
-        img.innerHTML = this.armorSvg(v >= 2);
-        img.style.cssText = 'width: 16px; height: 16px;';
-        this.armorRow.appendChild(img);
+      const armorKey = String(player.armor);
+      if (this._hudCache.armor !== armorKey) {
+        this._hudCache.armor = armorKey;
+        this.armorRow.innerHTML = '';
+        for (let i = 0; i < 10; i++) {
+          const v = player.armor - i * 2;
+          if (v <= 0) break;
+          const img = document.createElement('div');
+          img.innerHTML = this.armorSvg(v >= 2);
+          img.style.cssText = 'width: 16px; height: 16px;';
+          this.armorRow.appendChild(img);
+        }
       }
     } else {
       this.armorRow.style.display = 'none';
@@ -440,13 +461,16 @@ export class Hud {
     // 氧气（水下且未满时显示）
     if (player.inWater && player.airTicks < 300) {
       this.airBar.style.display = 'flex';
-      this.airBar.innerHTML = '';
       const bubbles = Math.ceil((player.airTicks / 300) * 10);
-      for (let i = 0; i < bubbles; i++) {
-        const b = document.createElement('div');
-        b.style.cssText = 'width: 16px; height: 16px;';
-        b.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges"><path d="M5 3h6v1h1v1h1v6h-1v1h-1v1H5v-1H4v-1H3V5h1V4h1V3z" fill="#9ad0ff"/></svg>`;
-        this.airBar.appendChild(b);
+      if (this._hudCache.air !== bubbles) {
+        this._hudCache.air = bubbles;
+        this.airBar.innerHTML = '';
+        for (let i = 0; i < bubbles; i++) {
+          const b = document.createElement('div');
+          b.style.cssText = 'width: 16px; height: 16px;';
+          b.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges"><path d="M5 3h6v1h1v1h1v6h-1v1h-1v1H5v-1H4v-1H3V5h1V4h1V3z" fill="#9ad0ff"/></svg>`;
+          this.airBar.appendChild(b);
+        }
       }
     } else {
       this.airBar.style.display = 'none';

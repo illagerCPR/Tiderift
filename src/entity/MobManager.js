@@ -14,6 +14,7 @@ import { CHUNK_SIZE, CHUNK_HEIGHT, SEA_LEVEL } from '../core/Chunk.js';
 import { villagerTradeSeed } from '../world/loot.js';
 import { audio } from '../audio/AudioEngine.js';
 import { DROP_HALF, makeShadowMesh, makeCountSprite, updateCountSprite, attachDropModel } from '../render/DropMesh.js';
+import { disposeForEntity } from '../render/HeldItemMesh.js';
 import { applyEntityLight } from '../render/entityLight.js';
 import { createEntityMaterial, cloneEntityMaterial, setEntityFlash } from '../render/light/EntityMaterial.js';
 import { raySphereHit } from '../player/Raycast.js';
@@ -25,6 +26,7 @@ const MAX_MOBS = 20;
 const MAX_PASSIVE = 12; // 被动动物上限（不含村民——村庄系统单独管理）
 const SPAWN_INTERVAL = 2.5;
 const DESPAWN_DISTANCE = 80;
+const STRUCTURE_SCAN_INTERVAL = 0.5; // Build 65 R7：村庄/末地城结构扫描节流（原每帧 recordsAround）
 
 const HIT_FLASH_DURATION = 0.25;   // 怪物受击红光持续时长（秒）
 const HURT_FLASH_COLOR = new THREE.Color(0.85, 0.05, 0.05); // 受击红光（B59 R2：材质闪光通道）
@@ -116,6 +118,7 @@ export class MobManager {
     this.spawnedVillages = new Set(); // 已生成村民的村庄锚点 key "ax,az"（本会话去重，死亡不重生）
     this.spawnedEndCities = new Set(); // 已生成潜影贝的末地城锚点 key（同上惯例）
     this.villageGolemSeen = new Map(); // Idea-2E：村庄铁傀儡最后存活时刻 key "ax,az"（死亡 60s 后补员）
+    this._structureScanTimer = 0;
   }
 
   // 异步初始化：mob 用私有 skin atlas，不再注入全局 atlas
@@ -783,11 +786,16 @@ export class MobManager {
     this.spawnTimer -= dt;
     const isNight = sky ? sky.isNight() : false;
 
-    // 村庄村民生成（host/单机权威；去重由 spawnedVillages 保证，村民死亡本会话不重生）
-    this.updateVillageSpawns(player);
-
-    // 末地城潜影贝生成（host/单机权威；随城清扫全端执行）
-    this.updateEndCitySpawns(player);
+    // Build 65 R7：村庄/末地城结构记录扫描按 0.5s 节流（recordsAround 涉及按需重求解，
+    // 原实现每帧调用两次；首帧仍立即执行）
+    this._structureScanTimer -= dt;
+    if (this._structureScanTimer <= 0) {
+      this._structureScanTimer = STRUCTURE_SCAN_INTERVAL;
+      // 村庄村民生成（host/单机权威；去重由 spawnedVillages 保证，村民死亡本会话不重生）
+      this.updateVillageSpawns(player);
+      // 末地城潜影贝生成（host/单机权威；随城清扫全端执行）
+      this.updateEndCitySpawns(player);
+    }
 
     if (this.spawnTimer <= 0) {
       this.spawnTimer = SPAWN_INTERVAL;
@@ -1102,7 +1110,7 @@ export class MobManager {
     for (let i = this.droppedItems.length - 1; i >= 0; i--) {
       const d = this.droppedItems[i];
       if (d.id === id) {
-        if (d.mesh) this.scene.remove(d.mesh);
+        this._disposeDropResources(d);
         this.droppedItems.splice(i, 1);
         return;
       }
@@ -1131,13 +1139,19 @@ export class MobManager {
     inner.scale.setScalar(DROP_HALF * 2); // 模型尺寸归一 1 → 缩放 0.25
     group.add(inner);
     attachDropModel(inner, drop.name).then((ok) => {
-      if (!ok && drop.mesh === group && inner.children.length === 0) {
+      if (drop.mesh !== group) {
+        // Build 65 R7：异步模板就绪前掉落物已移除——丢弃迟到的克隆材质，避免泄漏
+        disposeForEntity(inner);
+        return;
+      }
+      if (!ok && inner.children.length === 0) {
         // 兜底：模板构建失败（未知物品）→ 半透明灰小方块，避免隐形
         const fb = new THREE.Mesh(
           new THREE.BoxGeometry(1, 1, 1),
           createEntityMaterial({ color: 0x999999, transparent: true, opacity: 0.75 })
         );
         inner.add(fb);
+        drop.fallbackMesh = fb;
       }
     });
     drop.shadow = makeShadowMesh();
@@ -1152,6 +1166,25 @@ export class MobManager {
     this.scene.add(group);
   }
 
+  // Build 65 R7：释放单个掉落物的实例资源——克隆材质（HeldItemMesh）、数量角标材质、
+  // 兜底几何；阴影贴片与模板几何/贴图是共享缓存，不 dispose。
+  _disposeDropResources(drop) {
+    if (!drop || !drop.mesh) return;
+    this.scene.remove(drop.mesh);
+    if (drop.inner) {
+      disposeForEntity(drop.inner);
+      if (drop.fallbackMesh) {
+        if (drop.fallbackMesh.geometry) drop.fallbackMesh.geometry.dispose();
+        drop.fallbackMesh = null;
+      }
+    }
+    if (drop.countSprite && drop.countSprite.material) drop.countSprite.material.dispose();
+    drop.mesh = null;
+    drop.inner = null;
+    drop.countSprite = null;
+    drop.shadow = null;
+  }
+
   updateDroppedItems(dt, player) {
     for (let i = this.droppedItems.length - 1; i >= 0; i--) {
       const drop = this.droppedItems[i];
@@ -1163,7 +1196,7 @@ export class MobManager {
         Math.floor(drop.position.x), Math.floor(drop.position.y + 0.05), Math.floor(drop.position.z)));
       // 岩浆销毁（原版：掉落物入岩浆即焚；联机销毁端上报 drop_taken 清账本，防幽灵拾取）
       if (bodyDef && bodyDef.fluidType === 'lava') {
-        if (drop.mesh) this.scene.remove(drop.mesh);
+        this._disposeDropResources(drop);
         this.droppedItems.splice(i, 1);
         if (drop.id != null && this.onDropTaken) this.onDropTaken(drop.id);
         continue;
@@ -1259,7 +1292,7 @@ export class MobManager {
             drop.count = remaining;
             if (remaining <= 0) {
               // 全部拾取
-              if (drop.mesh) this.scene.remove(drop.mesh);
+              this._disposeDropResources(drop);
               this.droppedItems.splice(i, 1);
               if (drop.id != null && this.onDropTaken) {
                 this.recordPendingPickup(drop.id, drop.name, pickedCount, drop.data); // 阶段10：留档供 deny 回滚
@@ -1281,7 +1314,7 @@ export class MobManager {
 
       // 5 分钟后消失
       if (drop.age > 300) {
-        if (drop.mesh) this.scene.remove(drop.mesh);
+        this._disposeDropResources(drop);
         this.droppedItems.splice(i, 1);
       }
     }
@@ -1302,7 +1335,7 @@ export class MobManager {
           a.count += take;
           b.count -= take;
           if (b.count <= 0) {
-            if (b.mesh) this.scene.remove(b.mesh);
+            this._disposeDropResources(b);
             items.splice(j, 1);
           } else {
             updateCountSprite(b.countSprite, b.count);
@@ -1445,13 +1478,7 @@ export class MobManager {
     this.mobMaterials.clear();
     this.mobTextures.clear();
     // 释放掉落物 mesh
-    for (const drop of this.droppedItems) {
-      if (drop.mesh) {
-        this.scene.remove(drop.mesh);
-        if (drop.mesh.geometry) drop.mesh.geometry.dispose();
-        if (drop.mesh.material) drop.mesh.material.dispose();
-      }
-    }
+    for (const drop of this.droppedItems) this._disposeDropResources(drop);
     this.mobs = [];
     this._bosses = [];
     this.droppedItems = [];

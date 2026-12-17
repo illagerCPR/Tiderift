@@ -1321,4 +1321,83 @@ await isolated(async () => {
   }
 });
 
+// ── HUD/InfoBar 更新缓存与 AudioEngine 解锁监听（Build 65 R7）─────────────
+await isolated(async () => {
+  const { readFileSync } = await import('node:fs');
+  const { ok } = await import('./harness.mjs');
+  const srcOf = (p) => readFileSync(new URL(p, import.meta.url), 'utf-8');
+  const hud = srcOf('../src/ui/Hud.js');
+  ok(hud.includes('this._hudCache.hearts !== heartsKey') && hud.includes('this._hudCache.foods !== foodsKey') &&
+    hud.includes('this._hudCache.armor !== armorKey') && hud.includes('this._hudCache.air !== bubbles'),
+    'Hud：心/饥饿/盔甲/氧气图标行按状态签名缓存重建（不再每帧重建 20+ DOM）');
+  ok(hud.includes('this._hudCache.xpPct !== xpPct') && hud.includes('this._hudCache.xpLevel !== player.xpLevel'),
+    'Hud：经验宽度/等级仅在变化时写 DOM');
+  const info = srcOf('../src/ui/InfoBar.js');
+  ok(info.includes('this._textCache.coord !== coordText') && info.includes('this._textCache.biome !== biomeText') &&
+    info.includes('this._textCache.time !== timeText') && info.includes('this._textCache.target !== targetText') &&
+    info.includes('this._textCache.building !== buildingText') && info.includes('this._textCache.rtt !== rttText'),
+    'InfoBar：六行文本仅在内容变化时写 textContent');
+
+  const docHandlers = new Map();
+  globalThis.document = {
+    addEventListener(type, fn) {
+      if (!docHandlers.has(type)) docHandlers.set(type, new Set());
+      docHandlers.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      const set = docHandlers.get(type);
+      if (set) set.delete(fn);
+    },
+  };
+  const countHandlers = () => (docHandlers.get('pointerdown')?.size || 0) + (docHandlers.get('keydown')?.size || 0);
+  let resumeCalls = 0;
+  class FakeAC {
+    constructor() {
+      this.state = 'suspended';
+      this.destination = {};
+      this.sampleRate = 100;
+    }
+    createGain() { return { gain: { value: 1 }, connect() {} }; }
+    createBuffer(ch, len, rate) { return { getChannelData() { return new Float32Array(len); } }; }
+    resume() { resumeCalls++; this.state = 'running'; return Promise.resolve(); }
+  }
+  globalThis.window = { AudioContext: FakeAC };
+  const { audio } = await import('../src/audio/AudioEngine.js');
+  const saved = {
+    ctx: audio.ctx, master: audio.master, sfx: audio.sfx, music: audio.music, noiseBuf: audio.noiseBuf,
+    _unlockWired: audio._unlockWired, _unlockHandlers: audio._unlockHandlers,
+    enabled: audio.enabled, volume: audio.volume, musicEnabled: audio.musicEnabled,
+  };
+  try {
+    audio.ctx = null; audio.master = null; audio.sfx = null; audio.music = null; audio.noiseBuf = null;
+    audio._unlockWired = false; audio._unlockHandlers = null;
+    audio.installUnlock();
+    ok(countHandlers() === 2, 'AudioEngine：installUnlock 挂 pointerdown/keydown 两个手势监听');
+    for (const fn of [...(docHandlers.get('pointerdown') || [])]) fn();
+    ok(!!audio.ctx && resumeCalls === 1, 'AudioEngine：首次手势创建 AudioContext 并调用 resume');
+    ok(countHandlers() === 0 && audio._unlockHandlers === null,
+      'AudioEngine：进入 running 后解绑 document 手势监听（不再常驻）');
+
+    // resume 被拒：不产生未处理拒绝，保留监听等下一次手势
+    audio.ctx = null; audio._unlockWired = false; audio._unlockHandlers = null;
+    class RejectAC extends FakeAC {
+      constructor() { super(); this.state = 'suspended'; }
+      resume() { resumeCalls++; return Promise.reject(new Error('blocked')); }
+    }
+    globalThis.window = { AudioContext: RejectAC };
+    audio.installUnlock();
+    for (const fn of [...(docHandlers.get('keydown') || [])]) fn();
+    await Promise.resolve();
+    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    ok(countHandlers() === 2 && !!audio.ctx && audio.ctx.state === 'suspended',
+      'AudioEngine：resume 被拒时保留手势监听以重试，且拒绝被捕获');
+    for (const type of ['pointerdown', 'keydown']) {
+      for (const fn of [...(docHandlers.get(type) || [])]) globalThis.document.removeEventListener(type, fn);
+    }
+  } finally {
+    Object.assign(audio, saved);
+  }
+});
+
 finish('ui');

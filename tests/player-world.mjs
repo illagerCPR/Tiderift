@@ -2159,4 +2159,51 @@ const rnd = () => ((lcg = (lcg * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff)
 }
 });
 
+// ── Build 65 R7：非法设置值 / 结构扫描节流 ───────────────────────────────
+await isolated(async () => {
+  const { ok } = await import('./harness.mjs');
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(String(k), String(v)); },
+    removeItem: (k) => { store.delete(k); },
+  };
+  store.set('cubeworld-settings', JSON.stringify({
+    renderDistance: 'abc', fov: null, brightness: 1e999, sensitivity: 'high',
+    volume: -50, particles: '__proto__', gfx: 'toString', clouds: false,
+  }).replace('"brightness":null', '"brightness":1e999'));
+  const { DEFAULT_SETTINGS, loadSettings, applySettings } = await import('../src/core/Settings.js');
+  const s = loadSettings();
+  ok(s.renderDistance === DEFAULT_SETTINGS.renderDistance && Number.isFinite(s.renderDistance),
+    '设置：非数字 renderDistance 回落默认值（不再产生 NaN）');
+  ok(s.fov === DEFAULT_SETTINGS.fov && s.brightness === DEFAULT_SETTINGS.brightness &&
+    s.sensitivity === DEFAULT_SETTINGS.sensitivity,
+    '设置：null/Infinity/字符串数值字段回落默认值');
+  ok(s.volume === 0, '设置：有限数值仍按范围钳制（-50 → 0）');
+  ok(s.particles === 'all' && s.gfx === 'full',
+    '设置：particles/gfx 原型链键（__proto__/toString）不通过校验');
+  ok(s.clouds === false, '设置：合法布尔字段仍正常读取');
+  const game = { settings: { ...DEFAULT_SETTINGS, particles: '__proto__' }, particles: { densityScale: 0.5 } };
+  applySettings(game);
+  ok(game.particles.densityScale === 1, 'applySettings：非法 particles 键回落密度 1（不再写入对象/函数）');
+
+  const { MobManager } = await import('../src/entity/MobManager.js');
+  const mm = Object.create(MobManager.prototype);
+  let village = 0, endCity = 0;
+  mm.frame = 0; mm.spawnTimer = 999; mm._structureScanTimer = 0;
+  mm.mobs = []; mm._bosses = []; mm.droppedItems = []; mm.pendingExplosions = [];
+  mm.spawnEnabled = false; mm.isMultiplayer = true; mm.mergeTimer = 0;
+  mm.updateVillageSpawns = () => { village++; };
+  mm.updateEndCitySpawns = () => { endCity++; };
+  mm.processExplosions = () => {};
+  mm.updateDroppedItems = () => {};
+  const sky = { isNight: () => false };
+  const player = { position: { x: 0, y: 64, z: 0 } };
+  for (let i = 0; i < 59; i++) mm.update(1 / 60, player, sky);
+  ok(village === 2 && endCity === 2, 'MobManager：结构扫描首帧立即执行并按 0.5s 节流');
+  for (let i = 0; i < 30; i++) mm.update(1 / 60, player, sky);
+  ok(village === 3 && endCity === 3 && village < 5,
+    `MobManager：村庄/末地城扫描按 0.5s 节流（89 帧仅 ${village} 次，不再每帧）`);
+});
+
 finish('player-world');

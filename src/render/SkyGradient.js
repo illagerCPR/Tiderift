@@ -29,11 +29,17 @@ const clamp01 = (v) => (v > 0 ? (v < 1 ? v : 1) : 0);
 
 // 在 stops 表里按 t 线性插值，返回 [zenith, horizon] 两条 [r,g,b]。
 // 纯函数：t 越界回绕/钳制，n 越界安全，非法 stop 数据跳过。
-export function sampleSkyStops(stops, t) {
+export function sampleSkyStops(stops, t, out = null) {
   const table = Array.isArray(stops) ? stops : SKY_STOPS;
   const n = table.length;
-  if (n === 0) return [[1, 1, 1], [1, 1, 1]];
-  if (n === 1) return [table[0].zenith.slice(), table[0].horizon.slice()];
+  const write = (z, h) => {
+    if (!out) return [[z[0], z[1], z[2]], [h[0], h[1], h[2]]];
+    out.zenith[0] = z[0]; out.zenith[1] = z[1]; out.zenith[2] = z[2];
+    out.horizon[0] = h[0]; out.horizon[1] = h[1]; out.horizon[2] = h[2];
+    return out;
+  };
+  if (n === 0) return write([1, 1, 1], [1, 1, 1]);
+  if (n === 1) return write(table[0].zenith, table[0].horizon);
   const tt = Number.isFinite(t) ? ((t % 1) + 1) % 1 : 0;
   let prev = table[0], next = table[n - 1];
   for (let i = 0; i < n - 1; i++) {
@@ -41,6 +47,13 @@ export function sampleSkyStops(stops, t) {
   }
   const span = next.t - prev.t;
   const k = span > 1e-9 ? clamp01((tt - prev.t) / span) : 0;
+  if (out) {
+    for (let i = 0; i < 3; i++) {
+      out.zenith[i] = prev.zenith[i] + (next.zenith[i] - prev.zenith[i]) * k;
+      out.horizon[i] = prev.horizon[i] + (next.horizon[i] - prev.horizon[i]) * k;
+    }
+    return out;
+  }
   const mix = (a, b) => [
     a[0] + (b[0] - a[0]) * k,
     a[1] + (b[1] - a[1]) * k,
@@ -50,14 +63,14 @@ export function sampleSkyStops(stops, t) {
 }
 
 // 太阳方向光晕的暖色标定：贴地平线最暖（橙红），正午收敛为淡金
-export function sunHaloColor(sunHeight) {
+export function sunHaloColor(sunHeight, out = null) {
   const h = clamp01(Math.abs(sunHeight));
   const k = clamp01(1 - h / 0.35);
-  return [
-    1.0,
-    0.52 + 0.38 * (1 - k),
-    0.22 + 0.50 * (1 - k),
-  ];
+  const r = 1.0;
+  const g = 0.52 + 0.38 * (1 - k);
+  const b = 0.22 + 0.50 * (1 - k);
+  if (out) { out[0] = r; out[1] = g; out[2] = b; return out; }
+  return [r, g, b];
 }
 
 const SKY_VERT = [

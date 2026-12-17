@@ -2136,4 +2136,48 @@ const EMISSIVE_CROSS = CROSS_BLOCKS.filter((d) => (d.light || 0) >= 13);
 }
 });
 
+// ── Build 65 R7：每帧分配收敛（Sky/PostFX/Projectiles）──────────────────
+await isolated(async () => {
+  const { readFileSync } = await import('node:fs');
+  const { ok } = await import('./harness.mjs');
+  const { SKY_STOPS, sampleSkyStops, sunHaloColor } = await import('../src/render/SkyGradient.js');
+  const out = { zenith: [0, 0, 0], horizon: [0, 0, 0] };
+  const got = sampleSkyStops(SKY_STOPS, 0.37, out);
+  const base = sampleSkyStops(SKY_STOPS, 0.37);
+  ok(got === out &&
+    out.zenith.every((v, i) => Math.abs(v - base[0][i]) < 1e-12) &&
+    out.horizon.every((v, i) => Math.abs(v - base[1][i]) < 1e-12),
+    'sampleSkyStops 支持复用 out 缓冲且数值与分配版一致');
+  const haloOut = [0, 0, 0];
+  const hret = sunHaloColor(0.12, haloOut);
+  const hbase = sunHaloColor(0.12);
+  ok(hret === haloOut && haloOut.every((v, i) => Math.abs(v - hbase[i]) < 1e-12),
+    'sunHaloColor 支持复用 out 数组且数值一致');
+
+  const srcOf = (p) => readFileSync(new URL(p, import.meta.url), 'utf-8');
+  const sky = srcOf('../src/render/Sky.js');
+  ok(!sky.includes('return prev.color.clone().lerp(next.color, localT)') &&
+    sky.includes('return this._tmpColor.copy(prev.color).lerp(next.color, localT)'),
+    'Sky.interpolateSkyColor 复用 _tmpColor（不再每帧 clone Color）');
+  ok(sky.includes('sampleSkyStops(SKY_STOPS, this.time, this._skyStopsOut)') &&
+    sky.includes('sunHaloColor(sunH, this._haloOut)'),
+    'Sky.update 使用 scratch 输出（每帧不分配 stops/halo 数组）');
+  const pf = srcOf('../src/render/PostFX.js');
+  const god = pf.slice(pf.indexOf('updateGodRays('), pf.indexOf('_renderSunMask('));
+  const mask = pf.slice(pf.indexOf('_renderSunMask('), pf.indexOf('setSize('));
+  ok(!god.includes('.clone()') && god.includes('this._godRayVec.copy(obj.position).project(camera)'),
+    'PostFX.updateGodRays 复用投影向量（不再每帧 clone Vector3）');
+  ok(!mask.includes('new THREE.Color()') && mask.includes('this._oldClearColor'),
+    'PostFX._renderSunMask 复用清除色缓冲（不再每帧 new Color）');
+  const proj = srcOf('../src/player/Projectiles.js');
+  const upd = proj.slice(proj.indexOf('updateArrows(dt)'), proj.indexOf('  despawnArrow(i) {'));
+  ok(!upd.includes('a.pos.clone()') && !upd.includes('new THREE.Vector3()') &&
+    upd.includes('_arrowOld') && upd.includes('_arrowSeg') && upd.includes('_arrowDir'),
+    'Projectiles.updateArrows 复用旧位置/位移/方向 scratch（每箭每帧零 Vector3 分配）');
+  const cm = srcOf('../src/render/ChunkMesh.js');
+  ok(cm.includes('this._faceAO = [0, 0, 0, 0]') && cm.includes('const a = this._faceAO;') &&
+    cm.includes('a[0] = a[1] = a[2] = a[3] = 0;') && !cm.includes('const a = [0, 0, 0, 0];'),
+    'ChunkMesh._collectData 复用逐面 AO/光照 scratch（不再每面 new 3 个数组）');
+});
+
 finish('rendering');
