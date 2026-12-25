@@ -35,7 +35,7 @@ const near = (a, b, eps = 1e-9) => Math.abs(a - b) < eps;
 
 // ── ② 测试后自动清除鉴权账号 ──
 {
-  const s11 = srcOf('../server/tests/test-stage11.mjs');
+  const s11 = srcOf('../server/tests/net-lifecycle.mjs');
   ok(s11.includes("api('/config', 'POST', { adminAccounts: [] }"), 'stage11 收尾 API 清除鉴权账号');
   const ra = srcOf('../server/tests/run-all-tests.sh');
   ok(ra.includes('server-stop') && /server-stop[^]*?rm -f server\/config\.json/.test(ra),

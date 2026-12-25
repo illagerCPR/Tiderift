@@ -39,18 +39,14 @@ for t in "${PURE_NODE_SUITES[@]}"; do
 done
 
 # ── server/tests 纯 node 套件（Room/store 直接实例化，不依赖运行中的服务器）──
+# 仿照 tests/ 的组织：按领域合并的套件（每段 isolated() 分节），新增断言优先追加到对应主题套件
 SERVER_PURE_SUITES=(
-    test-store
-    test-hardening-store
-    test-blueprint
-    test-journal
-    test-waymark
-    test-race
-    test-ruin
+    store
+    room-ledgers
 )
 
 for t in "${SERVER_PURE_SUITES[@]}"; do
-    echo "=== $t ==="
+    echo "=== server/$t ==="
     if node "$SERVER_TESTS_DIR/$t.mjs"; then
         echo "$t: OK"
     else
@@ -88,35 +84,15 @@ fi
 
 # ── server/tests 联机套件（需 3001 已起服；顺序保持既有依赖）──
 SERVER_LIVE_SUITES=(
-    test-mp
-    test-admin
-    test-stage5
-    test-stage6
-    test-stage10
-    test-stage11
-    test-idea2
-    test-emote
-    test-profile
-    test-idea4
-    test-t5
-    test-dim
-    test-reconnect
-    test-skinlog
-    test-hardening-net
-    test-hardening-edge
-    test-flow
-    test-furnace
-    test-stage12
-    test-extra-content
-    test-industry
-    test-magic
-    test-extra-synergy
-    test-extra-matrix
+    net-lifecycle
+    admin-security
+    gameplay-sync
+    extra-content
 )
 
 failed=0
 for t in "${SERVER_LIVE_SUITES[@]}"; do
-    echo "=== $t ==="
+    echo "=== server/$t ==="
     if node "$SERVER_TESTS_DIR/$t.mjs"; then
         echo "$t: OK"
     else

@@ -32,9 +32,9 @@ const sides = [
   {
     label: 'server/tests/',
     framework: SERVER_FRAMEWORK,
-    files: listFiles('server/tests', (f) => f.startsWith('test-') && f.endsWith('.mjs')),
+    files: listFiles('server/tests', (f) => f.endsWith('.mjs')),
     importRe: /(?:from|import)\s*\(?\s*['"]\.\/test-lib\.mjs['"]/,
-    min: 16,
+    min: 5,
   },
 ];
 

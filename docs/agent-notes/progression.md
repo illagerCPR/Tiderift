@@ -21,20 +21,20 @@
 
 - **数据模型** `src/core/Journal.js`（纯数据，node 可测）：维度分桶 `explored:{dim -> Map<"cx,cz", biomeCode>}`（只含 implemented 维度，格 = floor(world/16)）；上限 `CELL_LIMIT=12000`/`DISCOVERY_LIMIT=512`/`MARKER_LIMIT=64`/`SHARED_MARKER_LIMIT=256`（超限丢最旧，插入序=时间序）；explored 序列化为 36 进制压缩串（deserialize 兼容压缩串与数组，坏项跳过），**勿改 JSON 数组**；`cleanText` 去控制字符/trim/截断；坐标 typeof number 且 |v|≤30000000（不接受字符串强转）；颜色必须 #rrggbb 否则回落 #f4ca64；发现幂等键 = `dim|type|floor(x),floor(z)`；已读碑文只存章节 id（不存译文）。
 - **接线（Game）**：新建型（start 创建、`_disposeWorld` 释放）；顺序硬要求：先建 Journal → reset(loadData.journal) → 最后建 JournalScreen（界面直接读 game.journal）。`_updateJournal()` 每 250ms observe()（跨格才求 3×3 群系，勿每帧）；每 500ms `structureRecordAt` 记录发现（幂等键取结构锚点）；N 键开合（与 E/C/J/Q 互斥，加入 `_anyInputBlockingUI`，ESC 关）；换维必须透传 journal；观战/死亡不推进探索。碑文回看 `SteleScreen` 调 `recordStele(id)`，`chapterIdOverride`（调试/命令面板）不得计入探索。
-- **联机共享标记**（5 条协议）：`journal_marker`(C2S)/`journal_marker_add`(S2C)/`journal_marker_delete`(C2S)/`journal_marker_removed`(S2C)/`journal_markers`(S2C 进房全量)。揭图数据永不离开本机；个人标记仅本人可见，点分享才上报；服务端 `sanitizeJournalMarker`（维度白名单/有限坐标/label48/owner24/颜色正则），id 由服务端生成 `j-<n>`，ownerId/owner 服务端注入；同 owner 同内容幂等；owner 或 op 可删（越权静默拒绝）；账本 256 丢最旧；写入令牌桶突发 90/每分钟补 30（`player._journalBucket`）；`roomSnapshot` 写 `journalMarkers+nextJournalMarkerId`（旧快照缺字段回落空表，对不完整 Room 鲁棒）；**客户端时序**：WORLD_INFO 之后才到 `journal_markers`，NetworkManager 走 `_pendingJournalMarkers/_pendingJournalAdds/_pendingJournalRemoves` 在 `onWorldStarted()` 统一冲掉；`_clearJournalMarkers()` 在重连/恢复、`sendSwitchRoom()`、`close()` 清空。测试 `tests/gameplay-systems.mjs`、`server/tests/test-journal.mjs`。
+- **联机共享标记**（5 条协议）：`journal_marker`(C2S)/`journal_marker_add`(S2C)/`journal_marker_delete`(C2S)/`journal_marker_removed`(S2C)/`journal_markers`(S2C 进房全量)。揭图数据永不离开本机；个人标记仅本人可见，点分享才上报；服务端 `sanitizeJournalMarker`（维度白名单/有限坐标/label48/owner24/颜色正则），id 由服务端生成 `j-<n>`，ownerId/owner 服务端注入；同 owner 同内容幂等；owner 或 op 可删（越权静默拒绝）；账本 256 丢最旧；写入令牌桶突发 90/每分钟补 30（`player._journalBucket`）；`roomSnapshot` 写 `journalMarkers+nextJournalMarkerId`（旧快照缺字段回落空表，对不完整 Room 鲁棒）；**客户端时序**：WORLD_INFO 之后才到 `journal_markers`，NetworkManager 走 `_pendingJournalMarkers/_pendingJournalAdds/_pendingJournalRemoves` 在 `onWorldStarted()` 统一冲掉；`_clearJournalMarkers()` 在重连/恢复、`sendSwitchRoom()`、`close()` 清空。测试 `tests/gameplay-systems.mjs`、`server/tests/room-ledgers.mjs`。
 
 ## 三、旧航路航标（Build 34 B）
 
 - 数据 `src/core/Waymarks.js`：`Map<"ax,az", {stage, byName}>`，阶段 1..3，上限 96 座，纯模块；界面 `WaymarkScreen`（右键塔顶航标位，三阶段材料/进度/缺件重建/下一座方向与距离）；`InteractionController` 右键链在**红石交互之前**：`glowstone` 或 `aether_waymark` 命中 `StructureManager.waymarkTowerAt` 才开；`aether_waymark` 追加 BlockDefs 末尾（light 15、无配方、不自然生成），只由修复流程 `World.setBlock` 放置；联机房间账本 `Room.waymarks`，严格顺序 + 一次性，客户端收到本人回执后才扣料；存档 `waymarks` + 换维透传。
 - **高危点**：① 不得改 `solveTower()` 几何（塔已落盘；把航标加进 solver 会新老存档两种塔且 determinism 拦）；② 修复产生**新的**航标芯 + 游记已修复标记 + 导航，不是给旧荧石换状态；③ 材料只在回执里扣（`byId === selfId` 判本人）；④ 航标芯只由提交方放置（`_applyWaymarkProgress(...,place)` place=false（远端回执）不得 setBlock，否则重复写/广播放大）；⑤ `_placeWaymarkBlock` 前置检查脚下 `groundY+9` 实心，已被占位幂等返回 false；⑥ `roomSnapshot` 对不完整 room 鲁棒（`room.waymarks ? [...entries()] : []`）；⑦ 客户端 pending 缓存在 `onWorldStarted()` 冲掉，换房/断线/重连清空；⑧ `nextTowerFrom` 默认半径 6（cell=14 区块=224 格，稀疏 seed 最近可修塔可在 r=4 环 ~910 格外），半径 0 如实返回 null；`_waymarkNavCache` 换世界必须清空；⑨ 方位词序「东西在前、南北在后」（东北/西北/东南/西南）；⑩ `WAYMARK_STAGES` 标题/说明是动态键，已登记 `i18n-parity`；⑪ `t('关闭')` 是设置页 OFF，面板关闭按钮统一用 `'关闭 (ESC)'`。
-- 已知边界：服务器不校验材料（不持有背包）；进度房间共享不互转；无可达性链式规划。回归 `tests/gameplay-systems.mjs`、`server/tests/test-waymark.mjs`。
+- 已知边界：服务器不校验材料（不持有背包）；进度房间共享不互转；无可达性链式规划。回归 `tests/gameplay-systems.mjs`、`server/tests/room-ledgers.mjs`。
 
 ## 四、御风竞速与自建赛道（Build 34 C）
 
 - 数据 `src/core/RaceTracks.js`（赛道/成绩校验、清洗、存取，`RACE_*` 上限：赛道 24/点位 3..12/相邻 ≤512 格/成绩 240/个位 ±30,000,000；y∈0..255）；计时 `src/core/RaceRun.js`（armed→running→finished/cancelled 状态机，线段触发，`formatRaceTime`）；方块 `race_post`（ID 212，light 12，右键界面）；界面 `RaceScreen/RaceHud`（HUD 挂 body）；G 键；协议 `race_save/race_delete/race_record`(C2S)、`races/race_update/race_removed/race_record_update/race_deny`(S2C)；服务端 `Room.races/raceRecords`；存档 `races` + 换维透传。
 - 格式：`{id,name,dim,mode,revision,byId,byName,points[]}`；成绩键 `id#revision#byId`（单机 byId 空串）；**编辑递增 revision 并清旧成绩**（服务器保存时清、快照恢复按 revision 过滤）。模式 `glide`（鞘翅/气流）/ `free`（创造飞行）；创造/旁观/终局纹章御风照常计时但 `assisted=true` 不入最佳不上报。**必须主动报名 + 穿过起点才开始**；取消条件：暂停/死亡/换维/换房/断线/赛道被编辑删除/标桩被拆（每秒巡检）/待出发超时 5 分钟。
 - **高危点**：① 暂停/死亡必须由 `PauseMenu.show`/`DeathScreen.show` 显式调 `game._cancelRace(...)`（paused 时 update 整段跳过，`_updateRace` 里的 if 等不到）；② 上报成绩必须整数毫秒 `Math.round`（`sendRaceRecord` 校验 Number.isInteger，浮点静默丢）；③ `byId` 是字符串，`String(...)` 归一（`_raceSelfKey()` 用 `String(net.selfId)`）；④ `RACES` 紧跟 WORLD_INFO，先进 `_pendingRaces`，`onWorldStarted()` 与 `Game.start()` 末尾两处都 flush；⑤ 点位有效性只认方块账本 `world.modifiedBlocks`（当前维度），不用 `getBlock`（未加载恒 0）；⑥ 触用线段距离 ≤ `RACE_TRIGGER_RADIUS=7`，单帧最多推进一个点；⑦ 只认当前该过的点；⑧ 赛道失效显式列出缺件并禁用/取消。
-- 已知边界：客户端本地计时，服务器只做结构与上限校验；无公开榜/回放/防作弊；标桩被拆赛道保留但失效。回归 `tests/gameplay-systems.mjs`、`server/tests/test-race.mjs`。
+- 已知边界：客户端本地计时，服务器只做结构与上限校验；无公开榜/回放/防作弊；标桩被拆赛道保留但失效。回归 `tests/gameplay-systems.mjs`、`server/tests/room-ledgers.mjs`。
 
 ## 五、建筑蓝图（Build 35 E）
 
@@ -43,7 +43,7 @@
 - `GhostPreview` 纯视觉不写世界；>4096 方块降级包围盒；共享 geometry/material 为模块级单例、关闭不释放；每次重建的轮廓 LineSegments geometry/material 与 InstancedMesh `instanceMatrix` 必须释放（`InstancedMesh.dispose()`）；轮廓材质勿提前 dispose（防二次释放）。关闭预览/界面/切维/离世界清理并释放；重进世界重置旧界面状态。
 - 材料行点击走既有 `RecipeViewer.showFor(name)`（无容器界面先 `inventoryScreen.show(2)` 再查；独立弹窗模式未做）。
 - **房间共享**：服务器权威（`blueprint_*` 账本，重算 `dim/byId/rev`，创建者或 op 可删改，20+10/min 令牌桶）；客户端不能把旧修订伪装成当前版本。**归属 byId 是连接期 player.id 字符串**：重连/重启后 id 变，原创建者无法再编辑（仅 op 清理）；`byId` 与 `game.remotePlayers` 数字 id 类型不同——按 byId 查远端玩家必须字符串/Number 都试（先字符串再 Number，非有限值不查），id 比较统一 `String(a)===String(b)`。
-- 回归 `tests/gameplay-systems.mjs`、`server/tests/test-blueprint.mjs`。
+- 回归 `tests/gameplay-systems.mjs`、`server/tests/room-ledgers.mjs`。
 
 ## 六、可动手解开的遗迹（Build 35 D）
 
@@ -59,7 +59,7 @@
 - **协议/账本**：`RUIN_STATE` C2S `{key}` / S2C 全量 `{ruins:{key:{state,byName,at}}}`；`RUIN_UPDATE` S2C `{key,state,byId,byName,at}`（含本人）；`RUIN_CLAIM` C2S `{key}`；`RUIN_CLAIMED` S2C 只发领取者；`RUIN_DENY` S2C `{key,reason}`（reason: key/dim/rate/limit/locked/claimed）。服务器只重算键合法性、维度一致、一次性语义（不重跑判定）；已解开重复上报静默返回；领取全房一次性（先到先得），`RUIN_DENY claimed` 只记 markClaimed 不发奖。`Room.ruins` Map / `ruinClaims` Map；`roomSnapshot` `ruins` 对象映射 + `ruinClaims` 数组；`Room.restore` 旧快照空表、坏项跳过、无主领取丢弃；`resetWorld` 清空；op 入口 `Room.resetRuins(player,key)` + `GET/POST /api/room/<name>/ruins` + 面板按钮。限速：房间写入桶突发 20/分钟补 10；`ratelimit` `ruin` 档（默认 120/min，`TIER_FALLBACK.ruin` 兜底）。
 - **奖励**：`RUIN_REWARD_BLOCK`（三类纪念方块）/ `RUIN_REWARD_PLAQUE='ruin_plaque'` / 蓝图 id `ruintide001/ruinember01/ruinrack001`；`ruinReward(kind,name?)` 固定体素表生成（7×5×5 / 7×3×7 / 9×3×3，RLE 144/73/35 字节）缓存返回副本；落地顺序 `isClaimed` 早退 → markClaimed → `inventory.add`（纪念方块+铭牌）→ `Blueprints.addPersonalUnique`（按 id 或名字去重）。
 - **游记/UI**：`JournalScreen._section` 对 `d.type` 以 `ruin_` 开头的发现追加已解开/未解开（`ruins.stateAt(ruinKey(dim,kind,x,z))`）；缺件提示 `badIndex>=0` 关键件被挖毁，否则归类「还差 N 处未就位：材料×k」，未走近过显示「走近机关房才会显示缺件」。解开走 `Hud.showToast()`（2.6s）+ 联机 chatBox。
-- **已知边界/偏差**：构件架三槽无序；潮闸只判是水不校验 level；机关房无箱/碑；净空未逐列上探；领取不可撤销仅 op 重置；重放不补发奖励；服务器不证明锚点真有机关（同 waymark/race 信任模型）；联机未就绪时上报不重试（幂等，可再解一次）；`applyUnlock` 只调 `world.setBlock`，**禁止绕开写 `chunk.set`**（否则只有本地开门/不进账本/重连复活）；「`ember_circuit` 密度 cell 32/chance 0.05，其余两维不变（实测等面积 24 座 vs 298）」。回归 `tests/gameplay-systems.mjs`、`gameplay-systems.mjs`、`server/tests/test-ruin.mjs`。
+- **已知边界/偏差**：构件架三槽无序；潮闸只判是水不校验 level；机关房无箱/碑；净空未逐列上探；领取不可撤销仅 op 重置；重放不补发奖励；服务器不证明锚点真有机关（同 waymark/race 信任模型）；联机未就绪时上报不重试（幂等，可再解一次）；`applyUnlock` 只调 `world.setBlock`，**禁止绕开写 `chunk.set`**（否则只有本地开门/不进账本/重连复活）；「`ember_circuit` 密度 cell 32/chance 0.05，其余两维不变（实测等面积 24 座 vs 298）」。回归 `tests/gameplay-systems.mjs`、`gameplay-systems.mjs`、`server/tests/room-ledgers.mjs`。
 
 ## 七、局部潮候与稀有景象（Build 37 G）
 

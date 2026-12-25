@@ -59,7 +59,7 @@ agent-browser（实测 0.35.2，`npm i -g agent-browser`）是本项目的**第�
 - 联机链路（已实测全通）：host/join 建/加入房间 → 互见（`game.remotePlayers`，位置在 `rp.group.position`）→ 挖方块同步 → 双向聊天（`press t` + `keyboard type` + `press Enter`，输入框自动聚焦）→ 移动同步。
 - 服务端残留：联机测试房间落盘 `server/world/<房间名>.json`，用一次性房间名（如 `ab-eval-<ts>`）或测完删除；先起服务（Vite/LAN）再开会话，否则 `ERR_CONNECTION_REFUSED`。
 
-**定位与边界**：覆盖并超出 playwright-cli 三会话冒烟（真实输入驱动）；不替代 `node server/tests/test-*.mjs` 确定性回归；agent 驱动**不可重复**，产出需人工复核，不能进 CI 回归门槛。
+**定位与边界**：覆盖并超出 playwright-cli 三会话冒烟（真实输入驱动）；不替代 `npm test`（server/tests 合并套件）确定性回归；agent 驱动**不可重复**，产出需人工复核，不能进 CI 回归门槛。
 
 ## 架构要点
 
@@ -263,7 +263,7 @@ agent-browser（实测 0.35.2，`npm i -g agent-browser`）是本项目的**第�
 - **形态**：单端口一体化——镜像内同时含客户端静态站与联机服务器，同一 Node 进程同一端口（3001）提供。`GET /` = 客户端（`dist/index.html`），`GET /admin` = 管理面板，`/api/*` 与 `WS /ws` 行为不变。
 - **`HAS_STATIC` 启动时求值一次**：本地未 `npm run build` 时 `GET /` 回退管理面板——这是本地开发与跑批的行为基线，不能改。静态兜底必须排在 `/api/*` 之后，否则抢占接口路径。
 - **目录穿越防护**：`serveStatic()` 用 `path.resolve` 后做前缀比对（`target.startsWith(STATIC_DIR + sep)`），不要改成 `path.join`——`../` 会逃逸。
-- **数据目录**：`store.js`/`config.js` 支持 `TIDERIFT_DATA_DIR`（容器内 `/data`），**默认值必须保持不变**（`test-hardening-store` 断言默认目录归档位置）。世界与配置同卷，避免单独挂 `config.json` 时被 Docker 建成目录导致 `EISDIR`。
+- **数据目录**：`store.js`/`config.js` 支持 `TIDERIFT_DATA_DIR`（容器内 `/data`），**默认值必须保持不变**（`server/tests/store.mjs` 断言默认目录归档位置）。世界与配置同卷，避免单独挂 `config.json` 时被 Docker 建成目录导致 `EISDIR`。
 - **前端同源推导**：`lanStatus.js` 的 `defaultLanHost()` 在 http(s) 页面返回 `location.hostname`，容器部署后玩家无需手填 IP；`DEFAULT_LAN_HOST` 常量保留供测试引用，但 `getLanHost()` 不得直接返回它。
 - **Dockerfile 必须 `COPY src ./src`**：`server/room.js`/`flow.js`/`furnace.js` 直接 `import '../src/…'`，依赖闭包 33 个文件且随功能增长，逐个列举会静默漏拷。反向也成立：`src/net/NetworkManager.js` 依赖 `server/protocol.js`，builder 阶段必须拷它。
 - **runtime 阶段零 `RUN`**：`RUN` 在目标架构执行，本地无 QEMU binfmt 时 arm64 直接 `exec format error`。所有准备放 `--platform=$BUILDPLATFORM` 的 builder/deps 阶段，runtime 只用 `COPY --chown=node:node` 落地（**漏 `--chown` 会 EACCES 读不了 src**）。
@@ -282,7 +282,7 @@ agent-browser（实测 0.35.2，`npm i -g agent-browser`）是本项目的**第�
 - **阶段 11 关键**：挖掘周期写 `hand.miningPeriod = hardness/speedMul` 钳 0.25~1.0s；`player_state.mine` 驱动远端摆臂；`RemoteHotbarSprite` 每实例 texture/material dispose；Tab 列表按住显示、keydown 处 preventDefault（单机也吞）、blur 收起，名单用 `NetworkManager._roster` 不遍历 `remotePlayers`。
 - **机制同步**：TNT 点燃态走既有 block_set、引信各端本地 4s、爆炸置 `world._batchBlockWrites` 走 `BLOCK_SET_BATCH`；箭矢/凋灵之首事件广播（初速/纯视觉）、伤害由射端或命中端本地结算、不进账本；潜影盒 data 通道 `sanitizeItemData` 盒中盒整体拒绝、带 data 不堆叠；`MSG.EMOTE` 白名单同维转发不含本人、chat 限速、不落盘；B36 F-1 漏斗 `flowSweep` 权威 + `_isFlowManaged` 拒绝回 `CONTAINER_DENY` + 每房 64；F-2 熔炉账本 + `FURNACE_OPEN/FURNACE_SET`、服务器 `tickFurnaces`（dt 钳 1s）、客户端只显示；工业/魔法协议与权威见 `extra-content.md`。
 - **服务端加固（B65 审查修复）**：`onBlockSet` 与 `onBlockSetBatch` 共用 `_placementDenied`（模块开关/漏斗 64/工业方块 512/单网络 128 节点，批量被拒逐格回滚+提示）；`safeInt/safeNum` 只接受 `typeof number`（null/字符串/布尔不再强转覆盖 fallback）；管理 API（皮肤代理除外）校验 Origin 与 Host 同源、写请求须 `application/json`；WS 握手 `verifyClient` 校验 Origin（同主机异端口/回环放行，跨源 403）；`readBody` >64KB→413、非法 JSON/null/非对象→400 且 error/aborted/close 必 settle；`server.listen` error 显式退出；被踢/被拒/无效 recoveryId 玩家立即从 `room.players` 移除并置 `_kicked`，CLOSING/被拒连接消息不再派发；同房重进 `addPlayer` 先 `leaveTeam`；`player_full.mode` 与 `aether_state/finale_state` 同 host/op 与维度校验。细节与回归见 `docs/agent-notes/multiplayer.md`、`docs/agent-notes/infrastructure.md`。
-- **测试/CI**：`npm test`（= `./server/tests/run-all-tests.sh`，纯 node 套件→清状态→起服→联机套件→停服；**套件清单与计数以脚本输出为准，不维护 N/N**）；server 测试全部在 `server/tests/`（纯 node 套件 `SERVER_PURE_SUITES` 在前、联机套件 `SERVER_LIVE_SUITES` 起服后按序；共享路径模块 `server/tests/lib/server-paths.mjs`）；同 live 服务器非幂等（重复跑前清 `server/world/` 与 `server/config.json`）；runner 唯一（`tests/harness.mjs`/`server/tests/test-lib.mjs`，禁止自写样板/`process.exit`），新增套件必须在 `server/tests/run-all-tests.sh` 注册；`tests/lib/game-env.mjs`+`tests/game-behavior.mjs` 是 Game 行为安全网（共享环境模块必须放 `tests/lib/`，边界见 build-plans）；CI 全量 `node --check` + `npm run build` + 跑批；agent 驱动冒烟不进 CI。
+- **测试/CI**：`npm test`（= `./server/tests/run-all-tests.sh`，纯 node 套件→清状态→起服→联机套件→停服；**套件清单与计数以脚本输出为准，不维护 N/N**）；server 测试全部在 `server/tests/`（仿照 `tests/` 按领域合并为 6 个套件：纯 node `store`/`room-ledgers`，联机 `net-lifecycle`/`admin-security`/`gameplay-sync`/`extra-content`，每段 `isolated()` 分节、联机段末 `server/tests/lib/ws-track.mjs` 关闭本段连接；纯 node 套件 `SERVER_PURE_SUITES` 在前、联机套件 `SERVER_LIVE_SUITES` 起服后按序；共享路径模块 `server/tests/lib/server-paths.mjs`）；同 live 服务器非幂等（重复跑前清 `server/world/` 与 `server/config.json`）；runner 唯一（`tests/harness.mjs`/`server/tests/test-lib.mjs`，禁止自写样板/`process.exit`），新增套件必须在 `server/tests/run-all-tests.sh` 注册；`tests/lib/game-env.mjs`+`tests/game-behavior.mjs` 是 Game 行为安全网（共享环境模块必须放 `tests/lib/`，边界见 build-plans）；CI 全量 `node --check` + `npm run build` + 跑批；agent 驱动冒烟不进 CI。
 
 ## 任务进度（Roadmap）
 
