@@ -10,11 +10,20 @@ const DEFAULT_DIR = process.env.TIDERIFT_DATA_DIR
   ? path.join(process.env.TIDERIFT_DATA_DIR, 'world')
   : path.join(path.dirname(fileURLToPath(import.meta.url)), 'world');
 
+// 孤立代理项（截断 emoji 等留下的半个代理对）统一替换为 U+FFFD。
+// Buffer.from 会把任何孤立代理项按替换字符编码，两个不同的孤立代理项会落到同一个文件名
+// （破坏 roomFileName 的单射性）；内存房间名（normalizeRoomName / Room 构造器）与落盘文件名
+// 共用这一口径，撞名的房间会在内存里先合并，而不是各占一个 key 互相覆盖存档。
+// 注意顺序：先截断再 well-form（截断本身可能切出孤立代理项）。
+export function toWellFormedText(s) {
+  return String(s).replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g, (m) => (m.length === 2 ? m : '\uFFFD'));
+}
+
 // 房间名 -> 安全文件名（字母/数字/下划线/连字符/中文保留，其余按 UTF-8 字节百分号编码，空名回退 default）。
 // Build 65 R8：原实现把所有非法字符替换为 _，导致 a:b 与 a_b 落到同一文件、跨房间覆盖；
 // 编码口径是单射的（% 本身也会编码为 %25），先截断 40 字符与内存房间名口径一致。
 export function roomFileName(name) {
-  const s = (String(name || '').trim() || 'default').slice(0, 40);
+  const s = toWellFormedText((String(name || '').trim() || 'default').slice(0, 40));
   let out = '';
   for (const ch of s) {
     if (/^[A-Za-z0-9_\u4e00-\u9fa5-]$/.test(ch)) { out += ch; continue; }

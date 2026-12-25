@@ -195,6 +195,18 @@ console.log('服务器加固（网络层）回归 ================');
   }
 }
 
+// --- 用例 3b（Build 66）：畸形百分号编码的路径段 → 400（不得抛 URIError 变 500） ---
+{
+  console.log('[3b] 畸形 URI 编码：400 而非 500');
+  const skin = await fetch(BASE + '/api/skin/%E0%A4%A');
+  assert('/api/skin/ 畸形编码返回 400', skin.status === 400, 'status=' + skin.status);
+  const badRoom = await api('POST', '/api/room/%ZZ/settings', { pvp: true });
+  assert('/api/room/<bad>/settings 畸形编码返回 400（鉴权缺失时 401）',
+    badRoom.status === 400 || badRoom.status === 401, 'status=' + badRoom.status);
+  const alive = await fetch(BASE + '/admin');
+  assert('畸形编码请求后进程仍存活', alive.status === 200, 'status=' + alive.status);
+}
+
 // --- 用例 4（S10）：删房清理世界/档案/备份 ---
 {
   console.log('[4] S10：删房清理残留');

@@ -58,7 +58,14 @@ let nextPlayerId = 1;
 // S4：房间名统一口径——trim 后截断 40 字符（对齐 store.roomFileName 落盘口径，内存 key 与磁盘文件名一致）
 const ROOM_NAME_MAX = 40;
 function normalizeRoomName(name) {
-  return String(name || '').trim().slice(0, ROOM_NAME_MAX) || 'default';
+  // 先截断再 well-form：截断可能切出孤立代理项，不折叠的话两个不同房间名会落进同一个磁盘文件
+  return store.toWellFormedText(String(name || '').trim().slice(0, ROOM_NAME_MAX)) || 'default';
+}
+
+// 路径段解码：畸形百分号编码（%ZZ、截断的 UTF-8 序列）不得抛 URIError 变 500——
+// 未认证可达的皮肤代理与各房间管理路由共用，失败返回 null 由调用方回 400
+function safeDecode(segment) {
+  try { return decodeURIComponent(segment); } catch { return null; }
 }
 
 // 取（或创建）指定房间；创建时若磁盘有该房间存档则恢复其世界
@@ -556,8 +563,15 @@ async function handleHttpRequest(req, res) {
   // 头且面向服务端设计，浏览器直连会被拦，经服务器中转三跳：用户名→uuid→textures→PNG）。
   // Build 22：每次拉取写管理日志（IP + 用户名 + 结果），面板"操作日志"区可见。
   if (req.method === 'GET' && p.startsWith('/api/skin/')) {
-    const username = decodeURIComponent(p.slice('/api/skin/'.length)).trim();
     const ip = (req.socket.remoteAddress || 'unknown').replace(/^::ffff:/, '');
+    // Build 66：畸形百分号编码不得抛 URIError 变 500（未认证可达的日志刷屏面）
+    const rawName = safeDecode(p.slice('/api/skin/'.length));
+    if (rawName === null) {
+      sendSkinJson(res, 400, { error: '用户名编码非法' });
+      logAdmin('skin-fetch', skinFetchNote(ip, '', { code: 400, note: '编码非法' }), ip);
+      return;
+    }
+    const username = rawName.trim();
     // S7：按来源 IP 限频（skinFetch 档，默认 30/分钟，0=不限）；超限 429 + Retry-After
     if (!skinLimiterFor(ip).allow()) {
       const limit = Number((serverConfig.rateLimits || {}).skinFetch) || 0;
@@ -793,7 +807,8 @@ async function handleHttpRequest(req, res) {
       // 落盘 config + 房间在内存时向在线玩家广播 room_settings 热生效
       const sm = p.match(/^\/api\/room\/([^/]+)\/settings$/);
       if (sm && req.method === 'POST') {
-        const roomName = decodeURIComponent(sm[1]);
+        const roomName = safeDecode(sm[1]);
+        if (roomName === null) { sendJson(res, 400, { error: '房间名编码非法' }); return; }
         const body = await readBody(req);
         const patch = {};
         if ('pvp' in body) {
@@ -831,7 +846,8 @@ async function handleHttpRequest(req, res) {
           sendJson(res, 403, { error: 'viewer 账号为只读权限，无权导出世界备份' });
           return;
         }
-        const roomName = decodeURIComponent(bm[1]);
+        const roomName = safeDecode(bm[1]);
+        if (roomName === null) { sendJson(res, 400, { error: '房间名编码非法' }); return; }
         let body = null;
         const room = rooms.get(roomName);
         if (room && room.seed !== null) {
@@ -855,7 +871,8 @@ async function handleHttpRequest(req, res) {
       // B35 D：遗迹账本——GET 列表（只读）/ POST 重置（body.key 缺省 = 整个房间）
       const rm = p.match(/^\/api\/room\/([^/]+)\/ruins$/);
       if (rm && (req.method === 'GET' || req.method === 'POST')) {
-        const roomName = decodeURIComponent(rm[1]);
+        const roomName = safeDecode(rm[1]);
+        if (roomName === null) { sendJson(res, 400, { error: '房间名编码非法' }); return; }
         const room = rooms.get(roomName);
         if (!room) { sendJson(res, 404, { error: '房间不存在' }); return; }
         if (req.method === 'GET') {
@@ -875,7 +892,8 @@ async function handleHttpRequest(req, res) {
       // /api/room/<name>/<action>
       const m = p.match(/^\/api\/room\/([^/]+)\/(clear-drops|delete)$/);
       if (m && req.method === 'POST') {
-        const roomName = decodeURIComponent(m[1]);
+        const roomName = safeDecode(m[1]);
+        if (roomName === null) { sendJson(res, 400, { error: '房间名编码非法' }); return; }
         const action = m[2];
         const room = rooms.get(roomName);
         if (action === 'clear-drops') {
@@ -905,7 +923,8 @@ async function handleHttpRequest(req, res) {
       // Idea-3C：玩家档案管理——GET 列表 / DELETE 清除（伪造昵称覆盖他人档案的清理入口）
       const pm = p.match(/^\/api\/room\/([^/]+)\/players(\/([^/]+))?$/);
       if (pm && (req.method === 'GET' || (req.method === 'DELETE' && pm[3]))) {
-        const roomName = decodeURIComponent(pm[1]);
+        const roomName = safeDecode(pm[1]);
+        if (roomName === null) { sendJson(res, 400, { error: '房间名编码非法' }); return; }
         const room = rooms.get(roomName);
         const profiles = room ? room.playerProfiles : store.loadPlayerProfiles(roomName);
         if (req.method === 'GET') {
@@ -916,7 +935,8 @@ async function handleHttpRequest(req, res) {
           sendJson(res, 200, { ok: true, room: roomName, players: list });
           return;
         }
-        const nick = decodeURIComponent(pm[3]);
+        const nick = safeDecode(pm[3]);
+        if (nick === null) { sendJson(res, 400, { error: '玩家名编码非法' }); return; }
         if (!Object.prototype.hasOwnProperty.call(profiles, nick)) { sendJson(res, 404, { error: '该房间无此玩家档案' }); return; }
         delete profiles[nick];
         if (room) room._profilesDirty = false; // 内存已改，直接落盘
@@ -1179,7 +1199,10 @@ wss.on('connection', (ws, req) => {
           setTimeout(() => { try { ws.close(); } catch {} }, 50);
           return;
         }
-        player = { id: nextPlayerId++, ws, name: String(msg.name || '玩家').slice(0, 16) };
+        // 昵称清洗：去掉 C0/C1 控制字符（含 ESC 序列与换行）——昵称会写进控制台日志与聊天/列表，
+        // 控制字符可伪造日志行或改写终端显示；清洗后为空回落「玩家」
+        const cleanName = String(msg.name || '玩家').replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
+        player = { id: nextPlayerId++, ws, name: cleanName.slice(0, 16) || '玩家' };
         // B51：额外内容能力（旧客户端不报此字段 → 只支持双关房间）
         player.extraCaps = parseExtraCaps(msg.extras);
         player.rate = createConnectionLimiters(serverConfig); // Idea-4C：连接级限速器（阈值活读 config）

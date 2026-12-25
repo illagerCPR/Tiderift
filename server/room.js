@@ -5,6 +5,8 @@
 import { MSG } from './protocol.js';
 import { DIMENSIONS, DEFAULT_DIMENSION } from '../src/core/dimensions.js';
 import { safeBiomeScale } from '../src/world/biomes.js';
+import { CHUNK_HEIGHT } from '../src/core/Chunk.js';
+import { toWellFormedText } from './store.js';
 // B35 D：遗迹键/维度作用域与客户端共用同一份纯模块（服务器不重复实现一套键规则）
 import { isValidRuinKey, parseRuinKey, ruinKindForDim, RUIN_LIMIT, RUIN_NAME_MAX } from '../src/core/Ruins.js';
 // B36 F-1：漏斗搬运——方块 id 表与纯搬运算法（服务器权威 tick；客户端只播动画不本地转移）
@@ -52,6 +54,14 @@ function safeInt(v, fallback = 0) {
 }
 function safeNum(v, fallback = 0) {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+// 方块坐标守卫（与客户端 isNetBlockPos 同口径）：x/z 与 safeInt 同界（±3000 万），y 必须在
+// 世界高度内 [0, CHUNK_HEIGHT)。越界 y 客户端本来就会丢弃，若服务器仍收进账本，这些永远
+// 无法被正常挖掉的条目会永久留在存档里，并随每次进房回放反复下发给所有加入者。
+function isWorldPos(x, y, z) {
+  return Number.isInteger(x) && Number.isInteger(z) &&
+    Math.abs(x) <= 30000000 && Math.abs(z) <= 30000000 &&
+    Number.isInteger(y) && y >= 0 && y < CHUNK_HEIGHT;
 }
 // S2：快照内层账本条目必须是 [键, 值] 数组（畸形档里的 null/数字条目会让解构抛 TypeError）
 function safeEntries(v) {
@@ -526,7 +536,7 @@ export class Room {
   // name: 房间名（同名房间共享同一世界）；onSave: (room) => void 世界变更落盘回调（index.mjs 注入）
   // config: 服务器配置引用（读取 dropTtlMs 等），管理面板可实时改
   constructor(name = 'default', onSave = null, config = null) {
-    this.name = String(name).trim() || 'default';
+    this.name = toWellFormedText(String(name).trim()) || 'default';
     this.onSave = onSave;
     this.config = config;
     this._worldDirty = false; // S8：世界账本脏标记（高频路径只标脏，由 flushWorld / 后台扫描落盘）
@@ -1516,6 +1526,7 @@ export class Room {
   onBlockSet(player, msg) {
     const x = safeInt(msg.x), y = safeInt(msg.y), z = safeInt(msg.z), id = safeInt(msg.id);
     if (id < 0 || id > 65535) return;
+    if (!isWorldPos(x, y, z)) return;
     const dim = player.dim; // M4：归入发起者当前维度的账本，广播只发同维度玩家
     const blocks = this.dimBucket(this.dimensionBlocks, dim);
     const containers = this.dimBucket(this.dimensionContainers, dim);
@@ -1556,6 +1567,7 @@ export class Room {
       if (!Array.isArray(it) || it.length !== 4) continue;
       const x = safeInt(it[0]), y = safeInt(it[1]), z = safeInt(it[2]), id = safeInt(it[3]);
       if (id < 0 || id > 65535) continue;
+      if (!isWorldPos(x, y, z)) continue;
       const key = `${x},${y},${z}`;
       // Build 65 R8：与单条路径共用同一套准入校验（模块开关/漏斗上限/工业方块与网络上限），
       // 被拒的格跳过并记下回滚，防止批量通道绕过单条上限。
@@ -1851,6 +1863,7 @@ export class Room {
 
   onContainerSet(player, msg) {
     const x = safeInt(msg.x), y = safeInt(msg.y), z = safeInt(msg.z);
+    if (!isWorldPos(x, y, z)) return;
     if (!Array.isArray(msg.items) || msg.items.length !== 27) return;
     const items = msg.items.map((s) => this.sanitizeStack(s));
     const dim = player.dim;
@@ -1880,6 +1893,7 @@ export class Room {
   // data 不被采信（过滤只认物品名，带 data 也按名字判定，写进去没有意义）。
   onHopperFilter(player, msg) {
     const x = safeInt(msg.x), y = safeInt(msg.y), z = safeInt(msg.z);
+    if (!isWorldPos(x, y, z)) return;
     const dim = player.dim;
     const key = `${x},${y},${z}`;
     const blocks = this.dimBucket(this.dimensionBlocks, dim);
@@ -1904,6 +1918,7 @@ export class Room {
   // 装不下的部分转成掉落物——宁可掉在地上，也不吞掉玩家收成。
   onHarvestOutput(player, msg) {
     const x = safeInt(msg.x), y = safeInt(msg.y), z = safeInt(msg.z);
+    if (!isWorldPos(x, y, z)) return;
     if (!Array.isArray(msg.items) || !msg.items.length || msg.items.length > 4) return;
     const dim = player.dim;
     const key = `${x},${y},${z}`;
@@ -2088,6 +2103,7 @@ export class Room {
   // C2S：打开熔炉界面 → 只回本人一条权威状态（不进广播面，避免每次开界面打扰别人）
   onFurnaceOpen(player, msg) {
     const x = safeInt(msg.x), y = safeInt(msg.y), z = safeInt(msg.z);
+    if (!isWorldPos(x, y, z)) return;
     const dim = player.dim;
     const key = `${x},${y},${z}`;
     const st = this.getOrCreateFurnace(dim, key);
@@ -2103,6 +2119,7 @@ export class Room {
   // C2S：玩家改动熔炉内容槽 → 服务器只接受三个内容槽，进度字段一律以服务器为准
   onFurnaceSet(player, msg) {
     const x = safeInt(msg.x), y = safeInt(msg.y), z = safeInt(msg.z);
+    if (!isWorldPos(x, y, z)) return;
     const dim = player.dim;
     const key = `${x},${y},${z}`;
     const st = this.getOrCreateFurnace(dim, key);
@@ -2242,6 +2259,7 @@ export class Room {
   // C2S：投料 / 取产物——服务器权威结算，先回发起者（带 res），再广播给同维其他人
   onIndustryAction(player, msg) {
     const x = safeInt(msg.x), y = safeInt(msg.y), z = safeInt(msg.z);
+    if (!isWorldPos(x, y, z)) return;
     const dim = player.dim;
     const key = `${x},${y},${z}`;
     const kind = this._industryKindAt(dim, key);
@@ -2295,6 +2313,7 @@ export class Room {
   // B52 R2：机器界面打开/刷新——只回给发起者一条权威状态 + 网络摘要，不广播
   onIndustryOpen(player, msg) {
     const x = safeInt(msg.x), y = safeInt(msg.y), z = safeInt(msg.z);
+    if (!isWorldPos(x, y, z)) return;
     const dim = player.dim;
     const key = `${x},${y},${z}`;
     const kind = this._industryKindAt(dim, key);
@@ -2583,6 +2602,7 @@ export class Room {
   // 红石源状态（lever/button）：转发 except 发起者，各端对齐 poweredBlocks（M4：同维度）
   onRedstoneState(player, msg) {
     const x = safeInt(msg.x), y = safeInt(msg.y), z = safeInt(msg.z);
+    if (!isWorldPos(x, y, z)) return;
     this.broadcastDim(MSG.REDSTONE_STATE, { x, y, z, on: !!msg.on, by: player.id }, player.dim, player.id);
   }
 

@@ -143,25 +143,32 @@ export class SaveSystem {
     }
   }
 
+  // 槽位原文；存储被禁用（iframe 内嵌 + 第三方 Cookie 拦截、隐私模式等）时访问 localStorage
+  // 本身就会抛 SecurityError——按「空槽」处理。主菜单构造期即调用 listSaves，这里不兜底
+  // 会让整个菜单在启动阶段崩溃。
+  static _readRaw(slot) {
+    try { return localStorage.getItem(SAVE_PREFIX + slot); } catch { return null; }
+  }
+
   // Build 43：槽位原文长度（字符数），供容量预检与摘要
   static rawSize(slot) {
-    const raw = localStorage.getItem(SAVE_PREFIX + slot);
+    const raw = SaveSystem._readRaw(slot);
     return raw ? raw.length : 0;
   }
 
   static hasSave(slot) {
-    return localStorage.getItem(SAVE_PREFIX + slot) !== null;
+    return SaveSystem._readRaw(slot) !== null;
   }
 
   static deleteSave(slot) {
-    localStorage.removeItem(SAVE_PREFIX + slot);
+    try { localStorage.removeItem(SAVE_PREFIX + slot); } catch { /* 存储不可用：无档可删 */ }
   }
 
   static listSaves() {
     SaveSystem._migrateLegacy();
     const list = [];
     for (let slot = 1; slot <= MAX_SAVE_SLOTS; slot++) {
-      const raw = localStorage.getItem(SAVE_PREFIX + slot);
+      const raw = SaveSystem._readRaw(slot);
       if (!raw) { list.push({ slot, empty: true }); continue; }
       try {
         const data = JSON.parse(raw);

@@ -18,6 +18,14 @@ function isValidRemoteBlockId(id) {
   return isValidNetBlockId(id) && (id === 0 || !!BlockRegistry.getById(id));
 }
 
+// 容器类方块（箱子/漏斗家族/潜影盒）：本地 containers 账本只在这些方块所在的位置有意义，
+// 与 Placement 的 isContainerAt 同口径
+function isContainerBlockId(id) {
+  const def = BlockRegistry.getById(id);
+  return !!(def && (def.baseBlock === 'chest' || def.baseBlock === 'hopper' ||
+    def.filterHopper || def.name === 'shulker_box'));
+}
+
 // B34-C：服务器拒绝原因 → 界面可见文案（键必须存在于语言包）
 const RACE_DENY_TEXT = {
   id: '赛道编号非法',
@@ -1217,7 +1225,20 @@ export class NetworkManager {
     const world = this.game.world;
     if (!world) return;
     if (!isNetBlockPos(x, y, z) || !isValidRemoteBlockId(id)) return;
-    // T5：远端挖掉箱子 → 清本地容器缓存，开着的界面一并关闭（内容散落由挖掘方上报）
+    const keepContainer = isContainerBlockId(id);
+    // 目标区块未加载：只写账本与派生索引，不同步生成地形（见 World.recordBlockChange）。
+    // 进房回放的是整本账本、远处玩家的改动落在视距之外——逐条 ensureChunk 只会换来
+    // 随房间改动范围线性增长的进房卡顿，生成出的区块下一帧又被卸载。
+    if (!world.isChunkLoadedAt(x, z)) {
+      world.recordBlockChange(x, y, z, id);
+      if (!keepContainer) world.removeContainer(x, y, z);
+      // B48：远端点燃态落地 → 本端登记同一条 4s 引信（未加载区块内引信冻结，见 TntSystem.update）
+      if (this.game.tnt) this.game.tnt.onRemoteBlockChange(x, y, z, id);
+      return;
+    }
+    // T5：远端挖掉/换掉容器 → 清本地容器缓存，开着的界面一并关闭（内容散落由挖掘方上报）。
+    // 判据取「新方块是否仍为容器」而不是旧方块：旧值在区块刚生成前读不到，且漏斗/潜影盒
+    // 与箱子同属容器——残留的旧内容会让之后在同一位置新放的容器开出别人的物品。
     const oldDef = BlockRegistry.getById(world.getBlock(x, y, z));
     const wasChest = oldDef && oldDef.baseBlock === 'chest'; // B28：箱子四朝向家族（朝北本名也带 baseBlock）
     this._applyingRemote = true;
@@ -1227,7 +1248,7 @@ export class NetworkManager {
     } finally {
       this._applyingRemote = false; // 即使方块/红石回调抛错也恢复防回环状态
     }
-    if (wasChest) {
+    if (wasChest || !keepContainer) {
       world.removeContainer(x, y, z);
       const cs = this.game.chestScreen;
       if (cs && cs.visible && cs.pos && cs.pos.x === x && cs.pos.y === y && cs.pos.z === z) {

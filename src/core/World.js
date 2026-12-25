@@ -301,12 +301,19 @@ export class World {
     return c.get(gx - cx * CHUNK_SIZE, gy, gz - cz * CHUNK_SIZE);
   }
 
-  setBlock(gx, gy, gz, id, recordMod = true) {
-    // Build 65 R5：坐标/ID 入口守卫——NaN/越界坐标不得建出 NaN 区块，非法 ID 不得写入 Uint8Array
+  // 方块写入的入口守卫（setBlock / recordBlockChange 共用）：NaN/越界坐标不得建出 NaN 区块，
+  // 非法 ID 不得写入 Uint8Array
+  static isValidWrite(gx, gy, gz, id) {
     if (!Number.isInteger(gx) || !Number.isInteger(gz) ||
         Math.abs(gx) > 30000000 || Math.abs(gz) > 30000000) return false;
     if (!Number.isInteger(gy) || gy < 0 || gy >= CHUNK_HEIGHT) return false;
     if (!Number.isInteger(id) || id < 0 || id > 255) return false;
+    return true;
+  }
+
+  setBlock(gx, gy, gz, id, recordMod = true) {
+    // Build 65 R5：坐标/ID 入口守卫
+    if (!World.isValidWrite(gx, gy, gz, id)) return false;
     const cx = Math.floor(gx / CHUNK_SIZE);
     const cz = Math.floor(gz / CHUNK_SIZE);
     const c = this.ensureChunk(cx, cz);
@@ -331,6 +338,25 @@ export class World {
     if (lz === CHUNK_SIZE - 1) { const n = this.getChunk(cx, cz + 1); if (n) n.dirty = true; }
     // 增量光照更新（天光 + 方块光），受影响区块同样被标 dirty
     this.lightEngine.onBlockChanged(gx, gy, gz, oldId, id);
+    return true;
+  }
+
+  // 目标位置所在区块是否已加载（远端改动据此决定「落地」还是「只记账」）
+  isChunkLoadedAt(gx, gz) {
+    return this.chunks.has(this.key(Math.floor(gx / CHUNK_SIZE), Math.floor(gz / CHUNK_SIZE)));
+  }
+
+  // 只记账、不生成区块的方块改动收口——目标区块未加载时的远端改动走这里：
+  // setBlock 会 ensureChunk 同步生成地形，而进房回放的是整本账本、远处玩家的改动也落在
+  // 视距之外，逐条生成只会换来一帧卡顿（随后又被卸载）。这里只写修改账本并维护派生索引
+  // （漏斗/收割机/工业，与 loadDimensionBuckets 的重建口径一致）；方块本体、光照、作物与
+  // 流体扫描在该区块日后加载时由 _finalizeChunk 按账本补齐。返回 false = 坐标/ID 非法。
+  recordBlockChange(gx, gy, gz, id) {
+    if (!World.isValidWrite(gx, gy, gz, id)) return false;
+    this.modifiedBlocks.set(`${gx},${gy},${gz}`, id);
+    this.trackHopper(gx, gy, gz, id);
+    this.trackHarvester(gx, gy, gz, id);
+    this.trackIndustry(gx, gy, gz, id);
     return true;
   }
 

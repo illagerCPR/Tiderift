@@ -51,6 +51,29 @@ ok(world.getBlock(4, 64, 4) === planksId, '放置记录经区块卸载重载仍�
 world.setBlock(5, 64, 5, stoneId);
 ok(sent.length === 1 && sent[0][0] === 5 && sent[0][3] === stoneId,
   '远端应用结束后本地修改仍正常上报');
+
+// Build 66：远端方块落在未加载区块 → 只记账本 + 派生索引，不触发同步地形生成
+// （进房回放的是整本账本，逐条 ensureChunk 的进房卡顿随房间改动范围线性增长）
+const hopperId = BlockRegistry.getId('hopper');
+network.applyRemoteBlock(320, 64, 320, hopperId);
+ok(world.modifiedBlocks.get('320,64,320') === hopperId, '未加载区块的远端改动写入账本');
+ok(world.chunks.size === 1 && !world.getChunk(20, 20), '未加载区块的远端改动不触发同步地形生成');
+ok(world.hoppers.get('320,64,320') === BlockRegistry.getById(hopperId).facing,
+  '未加载区块的远端改动同步维护派生索引（漏斗）');
+world.ensureChunk(20, 20);
+ok(world.getBlock(320, 64, 320) === hopperId, '区块加载后账本里的远端改动被应用');
+
+// Build 66：远端挖掉/换掉容器 → 本地容器账本一并清理（未加载区块与漏斗/潜影盒同口径，
+// 否则之后在同一位置新放的容器会开出残留旧物品）
+const shulkerId = BlockRegistry.getId('shulker_box');
+world.setContainer(336, 64, 336, new Array(27).fill(null));
+network.applyRemoteBlock(336, 64, 336, shulkerId);
+ok(world.getContainer(336, 64, 336)?.length === 27, '远端换成容器方块时保留容器账本（未加载区块）');
+network.applyRemoteBlock(336, 64, 336, 0);
+ok(world.getContainer(336, 64, 336) === null, '未加载区块里容器被远端挖掉也清本地容器账本');
+world.setContainer(4, 64, 4, new Array(27).fill(null));
+network.applyRemoteBlock(4, 64, 4, planksId);
+ok(world.getContainer(4, 64, 4) === null, '已加载区块里容器被远端换成非容器方块也清本地容器账本');
 });
 
 // ── net-message-guard ────────────────────────────────────────────────────────

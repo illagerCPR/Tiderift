@@ -171,6 +171,21 @@ assert('joinRoom 空位接管（与 createRoom 同口径）', hroom.hostId === p
   assert('roomFileName 为单射（特殊字符编码不再与下划线撞名）', new Set(files).size === names.length, files.join(' | '));
   assert('roomFileName 百分号自身也会编码（% 不产生歧义）', store.roomFileName('a%3Ab') !== store.roomFileName('a:b'));
 
+  // Build 66：孤立代理项（截断 emoji 切出的半个代理对）按 U+FFFD 折叠——Buffer.from 会把任何
+  // 孤立代理项编码成同一个替换字符；内存房间名（normalizeRoomName / Room 构造器）与落盘文件名
+  // 共用 well-form 口径，撞名输入在内存里先合并为同一房间，而不是各占一个 key 互相覆盖存档
+  const loneHigh = 'a'.repeat(39) + '\uD83D';
+  const loneLow = 'a'.repeat(39) + '\uDE00';
+  assert('孤立代理项折叠为 U+FFFD（高/低代理项结果一致）',
+    store.toWellFormedText(loneHigh) === 'a'.repeat(39) + '\uFFFD' &&
+    store.toWellFormedText(loneLow) === 'a'.repeat(39) + '\uFFFD');
+  assert('toWellFormedText 保留完整代理对', store.toWellFormedText('😀a') === '😀a');
+  assert('roomFileName 先截断再折叠（截断切出的高代理项落为 U+FFFD）',
+    store.roomFileName('a'.repeat(39) + '😀') === 'a'.repeat(39) + '%EF%BF%BD' &&
+    store.roomFileName('a'.repeat(40)) === 'a'.repeat(40));
+  assert('Room 构造器同样折叠孤立代理项（内存 key 与文件名一致）',
+    new Room(loneHigh).name === store.toWellFormedText(loneHigh));
+
   const fakeRoom = (name) => ({
     name, seed: 1, time: 0.5, nextDropId: 1, nextMobId: 1,
     dimensionBlocks: new Map(), dimensionContainers: new Map(), drops: new Map(),

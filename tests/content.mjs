@@ -1359,8 +1359,26 @@ function sampleSave(extra = {}) {
   globalThis.localStorage = fakeQuota;
   ok(SaveSystem.importData(1, data) === 'quota', '容量不足返回 quota 而不是抛错');
   globalThis.localStorage = savedStorage;
-}
 
+  // 存储被禁用：访问 localStorage 本身抛 SecurityError（iframe 内嵌 + 第三方 Cookie 拦截、隐私模式）。
+  // 主菜单构造期即调用 listSaves，这里若抛错会让整个菜单在启动阶段崩溃。
+  const savedDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    get() { const e = new Error('Access is denied for this document'); e.name = 'SecurityError'; throw e; },
+  });
+  let listed = null;
+  try { listed = SaveSystem.listSaves(); } catch { listed = null; }
+  ok(Array.isArray(listed) && listed.length === 6 && listed.every((s) => s.empty),
+    '存储被禁用时 listSaves 回落为全空槽而不抛错');
+  ok(SaveSystem.hasSave(1) === false && SaveSystem.rawSize(1) === 0, '存储被禁用时 hasSave/rawSize 安全回落');
+  let deleted = true;
+  try { SaveSystem.deleteSave(1); } catch { deleted = false; }
+  ok(deleted, '存储被禁用时 deleteSave 不抛错');
+  ok(SaveSystem.findEmptySlot() === 1, '存储被禁用时 findEmptySlot 回落首槽');
+  if (savedDescriptor) Object.defineProperty(globalThis, 'localStorage', savedDescriptor);
+  else delete globalThis.localStorage;
+}
 // ── ⑫ 菜单接线绊线（Build 43 UI 面） ──
 {
   const menuSrc = readFileSync(new URL('../src/ui/MenuScreen.js', import.meta.url), 'utf-8');

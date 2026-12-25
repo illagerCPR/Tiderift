@@ -169,6 +169,61 @@ console.log('服务器加固边界回归 ================');
   assert('SIGINT/SIGTERM 优雅退出保留', idxSrc.includes("process.on('SIGINT', shutdown)") && idxSrc.includes("process.on('SIGTERM', shutdown)"));
 }
 
+// --- 用例 5（Build 66）：方块坐标 y 越界不落账本 / 昵称控制字符清洗 ---
+{
+  console.log('[5] 坐标守卫与昵称清洗');
+  const r = 'yspan-' + tag;
+  const pA = await connect('ysA' + tag);
+  send(pA, 'create_room', { room: r, seed: 31, mode: 'survival' });
+  const wa = await waitFor(pA, (m) => m.t === 'world_info');
+  assert('房间创建', !!wa && wa.room === r, `room=${wa && wa.room}`);
+  const pB = await connect('ysB' + tag);
+  send(pB, 'join_room', { room: r });
+  await waitFor(pB, (m) => m.t === 'world_info');
+  await waitFor(pB, (m) => m.t === 'player_join' && m.id === pA.id);
+
+  // y 越界（-1 / 1000）与边界内（255）混发：只有合法条目应进账本并广播
+  send(pA, 'block_set', { x: 5, y: 1000, z: 5, id: 1 });
+  send(pA, 'block_set', { x: 5, y: -1, z: 5, id: 1 });
+  send(pA, 'block_set_batch', { list: [[6, 1000, 6, 1], [6, 255, 6, 1]] });
+  send(pA, 'block_set', { x: 5, y: 255, z: 5, id: 1 });
+  const badChange = await waitFor(pB, (m) => m.t === 'block_change' && (m.y === 1000 || m.y === -1), 700);
+  assert('y 越界的 block_set 不广播', !badChange, badChange ? `y=${badChange.y}` : '');
+  const okBatch = await waitFor(pB, (m) => m.t === 'block_change_batch' && Array.isArray(m.list), 2000);
+  assert('批量里越界的格被跳过、边界内的格正常落账本',
+    !!okBatch && okBatch.list.length === 1 && okBatch.list[0][1] === 255 && okBatch.list[0][0] === 6,
+    `list=${JSON.stringify(okBatch && okBatch.list)}`);
+  const okSingle = await waitFor(pB, (m) => m.t === 'block_change' && m.y === 255 && m.x === 5, 2000);
+  assert('y=255 的单条写入正常广播', !!okSingle);
+
+  // 迟到的加入者：回放里只有合法 y 的条目
+  const pC = await connect('ysC' + tag);
+  send(pC, 'join_room', { room: r });
+  await waitFor(pC, (m) => m.t === 'world_info');
+  const replay = await waitFor(pC, (m) => m.t === 'block_change_batch' && Array.isArray(m.list), 2000);
+  const flat = replay ? replay.list : [];
+  assert('进房回放只含合法 y 条目（越界坐标未污染账本）',
+    flat.some((e) => e[0] === 5 && e[1] === 255 && e[2] === 5) &&
+    flat.some((e) => e[0] === 6 && e[1] === 255 && e[2] === 6) &&
+    !flat.some((e) => e[1] === 1000 || e[1] === -1),
+    `list=${JSON.stringify(flat)}`);
+  pA.ws.close(); pB.ws.close(); pC.ws.close();
+
+  // 昵称里的控制字符（ESC/换行）在握手时剥掉——昵称会进入控制台日志与聊天/列表
+  const r2 = 'ysname-' + tag;
+  const dirty = 'ev\u001b[2Jil' + tag;
+  const pD = await connect(dirty);
+  send(pD, 'create_room', { room: r2, seed: 32, mode: 'survival' });
+  await waitFor(pD, (m) => m.t === 'world_info');
+  const pE = await connect('clean' + tag);
+  send(pE, 'join_room', { room: r2 });
+  const seen = await waitFor(pE, (m) => m.t === 'player_join' && m.id === pD.id, 2000);
+  assert('昵称控制字符被剥离（ESC 不再进入广播）',
+    !!seen && seen.name === 'ev[2Jil' + tag && !/[\u0000-\u001f\u007f]/.test(seen.name),
+    `name=${JSON.stringify(seen && seen.name)}`);
+  pD.ws.close(); pE.ws.close();
+}
+
 await sleep(100);
 const { total, passed } = counts();
 console.log(`\n服务器加固边界回归：${passed}/${total} 通过`);
